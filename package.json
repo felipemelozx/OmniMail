@@ -1,0 +1,32 @@
+{
+  "name": "gmail-checker-extension",
+  "version": "1.0.0",
+  "description": "Multi-account Gmail checker with notifications and unread management for Chrome & Firefox",
+  "type": "module",
+  "scripts": {
+    "dev": "vite",
+    "build:chrome": "tsc && vite build && node scripts/build-manifest.js chrome",
+    "build:firefox": "tsc && vite build && node scripts/build-manifest.js firefox",
+    "build": "npm run build:chrome",
+    "build:all": "npm run build:chrome && npm run build:firefox"
+  },
+  "dependencies": {
+    "lucide-react": "^1.16.0",
+    "react": "^19.0.0",
+    "react-dom": "^19.0.0",
+    "webextension-polyfill": "^0.12.0"
+  },
+  "devDependencies": {
+    "@types/chrome": "^0.3.7",
+    "@types/node": "^22.0.0",
+    "@types/react": "^19.0.0",
+    "@types/react-dom": "^19.0.0",
+    "@types/webextension-polyfill": "^0.12.6",
+    "@vitejs/plugin-react": "^4.3.4",
+    "autoprefixer": "^10.4.20",
+    "postcss": "^8.4.49",
+    "tailwindcss": "^3.4.17",
+    "typescript": "^5.7.3",
+    "vite": "^6.0.7"
+  }
+}
