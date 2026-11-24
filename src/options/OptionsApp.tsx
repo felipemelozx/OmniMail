@@ -73,7 +73,7 @@ export const OptionsApp: React.FC = () => {
     chrome.notifications.create(`test_${Date.now()}`, {
       type: 'basic',
       iconUrl,
-      title: 'Gmail Checker (Teste)',
+      title: 'OmniMail (Teste)',
       message: 'Esta é uma notificação de teste para verificar as permissões do sistema.',
       priority: 2,
     });
@@ -109,7 +109,7 @@ export const OptionsApp: React.FC = () => {
             Configurações
           </h1>
           <p className="text-sm text-gray-500 dark:text-zinc-400 mt-1">
-            Personalize o comportamento do Gmail Checker no seu navegador.
+            Personalize o comportamento do OmniMail no seu navegador.
           </p>
         </div>
         {savedSuccess && (

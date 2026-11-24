@@ -25,7 +25,7 @@ export const Header: React.FC<HeaderProps> = ({
         <div>
           <div className="flex items-center space-x-2">
             <h1 className="font-semibold text-base text-gray-900 dark:text-zinc-100 leading-tight">
-              Gmail Checker
+              OmniMail
             </h1>
             {unreadCount > 0 && (
               <span className="px-2 py-0.5 text-xs font-bold bg-red-100 text-red-600 dark:bg-red-900/50 dark:text-red-400 rounded-full">

@@ -1,82 +1,79 @@
-# Gmail Checker - Extensão para Chrome e Firefox
+# OmniMail
 
-Extensão moderna e leve inspirada no **Checker Plus for Gmail**, desenvolvida em **TypeScript**, **React**, **Tailwind CSS** e **Vite**.
+> **OmniMail** é uma extensão rápida, moderna e privativa para **Google Chrome**, **Mozilla Firefox** e **Zen Browser**, projetada para monitorar e gerenciar todas as suas contas do Gmail em tempo real com zero esforço de configuração.
 
-Permite visualizar os e-mails não lidos de todas as contas do Gmail logadas no navegador, com detecção automática (zero-config), notificações nativas em tempo real e interface responsiva com suporte a tema escuro.
+[![GitHub Repo](https://img.shields.io/badge/GitHub-felipemelozx%2FOmniMail-blue?logo=github)](https://github.com/felipemelozx/OmniMail)
+[![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
+[![Manifest V3](https://img.shields.io/badge/Manifest-V3-success)](manifest.chrome.json)
 
 ---
 
-## 🚀 Principais Funcionalidades
+## ✨ Funcionalidades
 
-- **Zero Configuração (Zero-Config):** Detecta automaticamente as contas conectadas no navegador via sessão ativa do Gmail (`/u/0/`, `/u/1/`, etc.).
-- **Suporte Multi-Contas:**
-  - Abas para alternar entre contas conectadas.
-  - Modo **Caixa Unificada** para visualizar todos os e-mails em uma lista única.
-  - Indicador numérico (badge) individual por conta e somado no ícone da extensão.
-- **Leitura Rápida com Expansão Inline:** Clique em qualquer e-mail para expandir o conteúdo no próprio popup, sem fechar a interface.
+- **Zero Configuração (Zero-Config):** Detecta automaticamente suas contas ativas no navegador através da sessão do Gmail (`/u/0/`, `/u/1/`, etc.), sem necessidade de cadastrar chaves OAuth ou projetos no Google Cloud.
+- **Suporte Multi-Contas & Caixa Unificada:**
+  - Abas rápidas para alternar entre contas pessoais e profissionais.
+  - Modo **Todas as contas** para ver todas as mensagens não lidas em uma linha do tempo única.
+  - Indicador numérico (badge) individual por conta e contagem global na barra de ferramentas.
+- **Leitura Rápida com Expansão Inline:** Clique em qualquer e-mail para abrir o conteúdo no próprio popup, sem fechar a janela.
 - **Ações Rápidas:**
-  - Abrir mensagem diretamente no Gmail (na conta correspondente).
+  - Abrir mensagem direto na aba do Gmail da conta correspondente.
   - Marcar como lido localmente.
   - Copiar link direto da mensagem.
-- **Notificações Desktop & Alertas Sonoros:** Banners nativos do sistema operacional com botões de ação imediata.
+- **Estilos de Notificação Flexíveis:**
+  - 🔊 **Apenas Som (Discreto):** Toca uma campainha suave de novo e-mail sem abrir popups ou banners no sistema operacional.
+  - 🔔 + 🔊 **Completo:** Notificação desktop com botões de ação e som.
+  - 🖥️ **Apenas Banner Visual:** Silencioso, apenas na tela.
+  - 🔕 **Desativado:** Apenas atualiza o contador no ícone.
 - **Página de Opções Completa:**
-  - Ajuste do intervalo de verificação (30s, 1min, 2min, 5min).
-  - Ligar/desligar notificações sonoras e nativas.
-  - Tema Claro, Escuro ou Automático (seguindo o sistema).
+  - Ajuste de frequência de verificação (30s, 1min, 2min, 5min).
+  - Tema Claro, Escuro ou Automático (seguindo o sistema operacional).
   - Silenciar/ignorar contas específicas.
 
 ---
 
-## 🛠️ Como Carregar a Extensão no Navegador
+## 🛠️ Como Instalar no Navegador
 
-### No Google Chrome / Brave / Edge:
-1. Abra o navegador e acesse: `chrome://extensions/`
-2. Ative o **Modo do desenvolvedor** no canto superior direito.
-3. Clique no botão **Carregar sem compactação** (Load unpacked).
+### 1. No Google Chrome / Brave / Edge:
+1. Abra `chrome://extensions/` no seu navegador.
+2. Ative a chave **"Modo do desenvolvedor"** no canto superior direito.
+3. Clique em **"Carregar sem compactação"** (*Load unpacked*).
 4. Selecione a pasta:
    ```
    email-extension/dist-chrome
    ```
-5. A extensão aparecerá na barra de ferramentas. Fixe o ícone para visualização contínua.
+
+### 2. No Mozilla Firefox / Zen Browser:
+1. Abra `about:debugging#/runtime/this-firefox` no navegador.
+2. Clique no botão **"Carregar extensão temporária..."** (*Load Temporary Add-on*).
+3. Selecione o arquivo:
+   ```
+   email-extension/dist-firefox/manifest.json
+   ```
 
 ---
 
-### No Mozilla Firefox:
-1. Abra o Firefox e acesse: `about:debugging#/runtime/this-firefox`
-2. Clique no botão **Carregar extensão temporária...** (Load Temporary Add-on).
-3. Navegue até a pasta:
-   ```
-   email-extension/dist-firefox
-   ```
-4. Selecione o arquivo `manifest.json`.
+## 💻 Desenvolvimento & Build
+
+```bash
+# 1. Instalar dependências
+npm install
+
+# 2. Gerar ícones em todas as resoluções
+node scripts/generate-icons.js
+
+# 3. Compilar para Chrome (dist-chrome/)
+npm run build:chrome
+
+# 4. Compilar para Firefox / Zen Browser (dist-firefox/)
+npm run build:firefox
+
+# 5. Compilar todas as versões simultaneamente
+npm run build:all
+```
 
 ---
 
-## 💻 Comandos de Desenvolvimento
+## 🔒 Privacidade e Segurança
 
-- **Instalar dependências:**
-  ```bash
-  npm install
-  ```
-
-- **Gerar ícones da extensão:**
-  ```bash
-  node scripts/generate-icons.js
-  ```
-
-- **Compilar para o Chrome:**
-  ```bash
-  npm run build:chrome
-  # Saída gerada em dist-chrome/
-  ```
-
-- **Compilar para o Firefox:**
-  ```bash
-  npm run build:firefox
-  # Saída gerada em dist-firefox/
-  ```
-
-- **Compilar todas as versões simultaneamente:**
-  ```bash
-  npm run build:all
-  ```
+O **OmniMail** opera 100% no seu próprio computador. Nenhum e-mail, senha, credencial ou token é transmitido para servidores de terceiros ou coletado por analytics.

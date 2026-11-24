@@ -1,6 +1,6 @@
 {
   "manifest_version": 3,
-  "name": "Gmail Checker - Multi-Account & Notifier",
+  "name": "OmniMail - Multi-Account & Notifier",
   "version": "1.0.0",
   "description": "Veja e-mails não lidos de todas as suas contas do Gmail logadas no navegador com notificações instantâneas.",
   "permissions": [
@@ -24,7 +24,7 @@
   },
   "action": {
     "default_popup": "src/popup/index.html",
-    "default_title": "Gmail Checker",
+    "default_title": "OmniMail",
     "default_icon": {
       "16": "icons/icon-16.png",
       "32": "icons/icon-32.png",

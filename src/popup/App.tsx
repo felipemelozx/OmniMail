@@ -129,7 +129,7 @@ export const App: React.FC = () => {
       </main>
 
       <footer className="px-4 py-2.5 bg-gray-50 dark:bg-zinc-950 border-t border-gray-200 dark:border-zinc-800 flex items-center justify-between text-xs text-gray-500 dark:text-zinc-400 select-none flex-shrink-0">
-        <span>Gmail Checker v1.0.0</span>
+        <span>OmniMail v1.0.0</span>
         <button
           onClick={handleOpenGmail}
           className="text-red-600 dark:text-red-400 hover:underline font-medium"

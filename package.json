@@ -1,7 +1,7 @@
 {
-  "name": "gmail-checker-extension",
+  "name": "omnimail",
   "version": "1.0.0",
-  "description": "Multi-account Gmail checker with notifications and unread management for Chrome & Firefox",
+  "description": "OmniMail - Multi-Account Gmail Checker & Notifier for Chrome, Firefox and Zen Browser",
   "type": "module",
   "scripts": {
     "dev": "vite",
