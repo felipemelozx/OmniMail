@@ -11,6 +11,7 @@ import {
 } from 'lucide-react';
 import { ISettings, IAccount, ExtensionDataResponse, NotificationMode } from '../common/types';
 import { DEFAULT_SETTINGS } from '../common/storage';
+import { playDirectChime } from '../common/chimeAudio';
 
 export const OptionsApp: React.FC = () => {
   const [settings, setSettings] = useState<ISettings>(DEFAULT_SETTINGS);
@@ -80,7 +81,10 @@ export const OptionsApp: React.FC = () => {
     setTimeout(() => setTestNotifSuccess(false), 2500);
   };
 
-  const handleTestSound = () => {
+  const handleTestSound = async () => {
+    // Play directly with user gesture for instant response in Zen Browser / Firefox
+    await playDirectChime();
+    // Also notify background
     chrome.runtime.sendMessage({ type: 'PLAY_TEST_SOUND' });
     setTestSoundSuccess(true);
     setTimeout(() => setTestSoundSuccess(false), 2000);
