@@ -99,7 +99,7 @@ export const App: React.FC = () => {
   }).length;
 
   return (
-    <div className="flex flex-col h-full bg-white dark:bg-zinc-900 overflow-hidden">
+    <div className="flex flex-col h-full w-full bg-white dark:bg-zinc-900 overflow-hidden min-h-0">
       <Header
         unreadCount={activeUnreadCount}
         isLoading={isLoading}
@@ -115,7 +115,7 @@ export const App: React.FC = () => {
         totalUnread={emails.filter((e) => !e.isRead).length}
       />
 
-      <main className="flex-1 overflow-y-auto">
+      <main className="flex-1 min-h-0 overflow-y-auto overscroll-contain">
         <EmailList
           emails={emails}
           accounts={accounts}
@@ -128,7 +128,7 @@ export const App: React.FC = () => {
         />
       </main>
 
-      <footer className="px-3 py-2 bg-gray-50 dark:bg-zinc-950 border-t border-gray-200 dark:border-zinc-800 flex items-center justify-between text-[11px] text-gray-500 dark:text-zinc-400 select-none">
+      <footer className="px-4 py-2.5 bg-gray-50 dark:bg-zinc-950 border-t border-gray-200 dark:border-zinc-800 flex items-center justify-between text-xs text-gray-500 dark:text-zinc-400 select-none flex-shrink-0">
         <span>Gmail Checker v1.0.0</span>
         <button
           onClick={handleOpenGmail}
