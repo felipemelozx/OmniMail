@@ -8,7 +8,8 @@ import {
   CheckCircle,
   ShieldCheck,
 } from 'lucide-react';
-import { ISettings, DEFAULT_SETTINGS, IAccount, ExtensionDataResponse } from '../common/types';
+import { ISettings, IAccount, ExtensionDataResponse } from '../common/types';
+import { DEFAULT_SETTINGS } from '../common/storage';
 
 export const OptionsApp: React.FC = () => {
   const [settings, setSettings] = useState<ISettings>(DEFAULT_SETTINGS);

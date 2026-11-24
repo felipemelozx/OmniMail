@@ -37,7 +37,7 @@ export function parseGmailAtomFeed(xml: string, accountIndex: number): ParseResu
   // e.g. "Gmail - Inbox for user@gmail.com" or "Gmail - Caixa de entrada para user@gmail.com"
   const emailRegex = /([a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,})/;
   const emailMatch = emailRegex.exec(feedTitle);
-  const accountEmail = emailMatch ? emailMatch[1] : `conta-${accountIndex}@gmail.com`;
+  const accountEmail = emailMatch ? emailMatch[1].toLowerCase().trim() : `conta-${accountIndex}@gmail.com`;
 
   const emails: IEmail[] = [];
   const entryRegex = /<entry>([\s\S]*?)<\/entry>/gi;
@@ -91,13 +91,47 @@ export function parseGmailAtomFeed(xml: string, accountIndex: number): ParseResu
 }
 
 /**
- * Fallback mechanism: queries open Gmail tabs and requests the feed from same-origin context.
+ * Retrieve session cookies manually for environments with strict cookie partitioning (Firefox / Zen Browser).
+ */
+async function getCookieHeader(): Promise<string> {
+  try {
+    if (!chrome.cookies) return '';
+
+    const [googleCookies, mailCookies] = await Promise.all([
+      chrome.cookies.getAll({ domain: '.google.com' }).catch(() => []),
+      chrome.cookies.getAll({ domain: 'mail.google.com' }).catch(() => []),
+    ]);
+
+    const all = [...googleCookies, ...mailCookies];
+    if (all.length === 0) return '';
+
+    const cookieMap = new Map<string, string>();
+    for (const c of all) {
+      if (c && c.name && c.value) {
+        cookieMap.set(c.name, c.value);
+      }
+    }
+
+    return Array.from(cookieMap.entries())
+      .map(([k, v]) => `${k}=${v}`)
+      .join('; ');
+  } catch (err) {
+    console.debug('Failed to read cookies header:', err);
+    return '';
+  }
+}
+
+/**
+ * Fallback mechanism: queries open Gmail/Google tabs and requests the feed from same-origin context.
  */
 async function fetchViaGmailTab(accountIndex: number): Promise<string | null> {
   try {
     if (!chrome.tabs || !chrome.scripting) return null;
 
-    const tabs = await chrome.tabs.query({ url: '*://mail.google.com/*' });
+    let tabs = await chrome.tabs.query({ url: '*://mail.google.com/*' });
+    if (!tabs || tabs.length === 0) {
+      tabs = await chrome.tabs.query({ url: '*://*.google.com/*' });
+    }
     if (!tabs || tabs.length === 0) return null;
 
     for (const tab of tabs) {
@@ -107,7 +141,8 @@ async function fetchViaGmailTab(accountIndex: number): Promise<string | null> {
             target: { tabId: tab.id },
             func: async (idx: number) => {
               try {
-                const res = await fetch(`/mail/u/${idx}/feed/atom/?timestamp=${Date.now()}`, {
+                const targetUrl = `https://mail.google.com/mail/u/${idx}/feed/atom/?timestamp=${Date.now()}`;
+                const res = await fetch(targetUrl, {
                   credentials: 'include',
                   headers: {
                     'Accept': 'application/atom+xml, text/xml, */*',
@@ -119,8 +154,8 @@ async function fetchViaGmailTab(accountIndex: number): Promise<string | null> {
                     return text;
                   }
                 }
-              } catch (e) {
-                // Ignore tab fetch error
+              } catch {
+                // Tab script fetch error
               }
               return null;
             },
@@ -132,7 +167,7 @@ async function fetchViaGmailTab(accountIndex: number): Promise<string | null> {
             return xml;
           }
         } catch {
-          // Tab may be discarded or restricted
+          // Tab may be discarded, restricted or loading
         }
       }
     }
@@ -148,16 +183,21 @@ export async function fetchAccountFeed(accountIndex: number): Promise<{
   data?: ParseResult;
   error?: string;
 }> {
-  // Always include trailing slash to avoid 302 redirects
   const url = `https://mail.google.com/mail/u/${accountIndex}/feed/atom/?timestamp=${Date.now()}`;
 
   try {
+    const cookieHeader = await getCookieHeader();
+    const headers: Record<string, string> = {
+      'Accept': 'application/atom+xml, text/xml, */*',
+    };
+    if (cookieHeader) {
+      headers['Cookie'] = cookieHeader;
+    }
+
     const res = await fetch(url, {
       method: 'GET',
       credentials: 'include',
-      headers: {
-        'Accept': 'application/atom+xml, text/xml, */*',
-      },
+      headers,
     });
 
     if (res.ok) {
@@ -172,7 +212,7 @@ export async function fetchAccountFeed(accountIndex: number): Promise<{
       }
     }
 
-    // If direct fetch was blocked by CORS/401, try the tab fallback bridge
+    // If direct fetch was blocked by CORS, 401, or cookie isolation, try the active tab bridge
     const tabXml = await fetchViaGmailTab(accountIndex);
     if (tabXml) {
       const parsed = parseGmailAtomFeed(tabXml, accountIndex);
@@ -197,7 +237,7 @@ export async function fetchAccountFeed(accountIndex: number): Promise<{
       error: `Erro HTTP ${res.status}: ${res.statusText}`,
     };
   } catch (err: any) {
-    // Also try tab fallback on network/CORS error
+    // Also try tab fallback on network or CORS errors
     const tabXml = await fetchViaGmailTab(accountIndex);
     if (tabXml) {
       const parsed = parseGmailAtomFeed(tabXml, accountIndex);
@@ -222,26 +262,42 @@ export async function checkAllAccounts(settings: ISettings): Promise<{
 }> {
   const accounts: IAccount[] = [];
   const allEmails: IEmail[] = [];
+  const seenAccountEmails = new Set<string>();
+  const seenEmailIds = new Set<string>();
   const maxAccountsToProbe = 5;
 
   for (let i = 0; i < maxAccountsToProbe; i++) {
     const res = await fetchAccountFeed(i);
 
     if (res.success && res.data) {
-      const email = res.data.email;
-      const isIgnored = settings.ignoredAccounts.includes(email);
+      const email = res.data.email.toLowerCase().trim();
+
+      // If we already detected this email on an earlier index (e.g. index 0),
+      // Gmail is redirecting /u/1/ back to the default account.
+      // Stop probing further accounts immediately to prevent duplicate listing!
+      if (seenAccountEmails.has(email)) {
+        break;
+      }
+      seenAccountEmails.add(email);
+
+      const isIgnored = settings.ignoredAccounts.includes(res.data.email);
 
       accounts.push({
         index: i,
-        email,
-        title: `Gmail (${email})`,
+        email: res.data.email,
+        title: `Gmail (${res.data.email})`,
         unreadCount: res.data.unreadCount,
         lastChecked: Date.now(),
         status: 'connected',
       });
 
       if (!isIgnored) {
-        allEmails.push(...res.data.emails);
+        for (const emailItem of res.data.emails) {
+          if (!seenEmailIds.has(emailItem.id)) {
+            seenEmailIds.add(emailItem.id);
+            allEmails.push(emailItem);
+          }
+        }
       }
     } else {
       if (i === 0) {

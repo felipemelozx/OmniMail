@@ -18,7 +18,8 @@
     "https://accounts.google.com/*"
   ],
   "background": {
-    "scripts": ["background.js"]
+    "scripts": ["background.js"],
+    "type": "module"
   },
   "action": {
     "default_popup": "src/popup/index.html",

@@ -1,4 +1,12 @@
-import { ISettings, DEFAULT_SETTINGS, IAccount, IEmail } from './types';
+import { ISettings, IAccount, IEmail } from './types';
+
+export const DEFAULT_SETTINGS: ISettings = {
+  pollIntervalMinutes: 1,
+  notificationsEnabled: true,
+  soundEnabled: true,
+  theme: 'system',
+  ignoredAccounts: [],
+};
 
 const STORAGE_KEYS = {
   SETTINGS: 'gmail_checker_settings',

@@ -2,7 +2,8 @@ import React, { useEffect, useState } from 'react';
 import { Header } from './components/Header';
 import { AccountTabs } from './components/AccountTabs';
 import { EmailList } from './components/EmailList';
-import { IAccount, IEmail, ISettings, DEFAULT_SETTINGS, ExtensionDataResponse } from '../common/types';
+import { IAccount, IEmail, ISettings, ExtensionDataResponse } from '../common/types';
+import { DEFAULT_SETTINGS } from '../common/storage';
 
 export const App: React.FC = () => {
   const [accounts, setAccounts] = useState<IAccount[]>([]);

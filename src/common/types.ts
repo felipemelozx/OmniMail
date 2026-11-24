@@ -29,14 +29,6 @@ export interface ISettings {
   ignoredAccounts: string[];
 }
 
-export const DEFAULT_SETTINGS: ISettings = {
-  pollIntervalMinutes: 1,
-  notificationsEnabled: true,
-  soundEnabled: true,
-  theme: 'system',
-  ignoredAccounts: [],
-};
-
 export type ExtensionMessage =
   | { type: 'GET_DATA' }
   | { type: 'REFRESH_NOW' }
