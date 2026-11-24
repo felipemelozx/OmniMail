@@ -11,6 +11,7 @@ interface EmailListProps {
   onMarkAsRead: (emailId: string) => void;
   onOpenEmail: (url: string) => void;
   onOpenGmail: () => void;
+  onRefresh: () => void;
 }
 
 export const EmailList: React.FC<EmailListProps> = ({
@@ -21,6 +22,7 @@ export const EmailList: React.FC<EmailListProps> = ({
   onMarkAsRead,
   onOpenEmail,
   onOpenGmail,
+  onRefresh,
 }) => {
   const hasConnectedAccount = accounts.some((a) => a.status === 'connected');
 
@@ -31,6 +33,8 @@ export const EmailList: React.FC<EmailListProps> = ({
         type="no-accounts"
         errorMessage={errorAccount?.errorMessage}
         onOpenGmail={onOpenGmail}
+        onRefresh={onRefresh}
+        isLoading={isLoading}
       />
     );
   }
@@ -43,9 +47,9 @@ export const EmailList: React.FC<EmailListProps> = ({
 
   if (filteredEmails.length === 0) {
     if (isLoading) {
-      return <EmptyState type="loading" onOpenGmail={onOpenGmail} />;
+      return <EmptyState type="loading" onOpenGmail={onOpenGmail} onRefresh={onRefresh} isLoading={isLoading} />;
     }
-    return <EmptyState type="no-unread" onOpenGmail={onOpenGmail} />;
+    return <EmptyState type="no-unread" onOpenGmail={onOpenGmail} onRefresh={onRefresh} isLoading={isLoading} />;
   }
 
   const showAccountBadge = selectedAccount === 'all' && accounts.length > 1;

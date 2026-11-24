@@ -123,6 +123,7 @@ export const App: React.FC = () => {
           onMarkAsRead={handleMarkAsRead}
           onOpenEmail={handleOpenEmail}
           onOpenGmail={handleOpenGmail}
+          onRefresh={handleRefresh}
         />
       </main>
 

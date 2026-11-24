@@ -90,13 +90,66 @@ export function parseGmailAtomFeed(xml: string, accountIndex: number): ParseResu
   };
 }
 
+/**
+ * Fallback mechanism: queries open Gmail tabs and requests the feed from same-origin context.
+ */
+async function fetchViaGmailTab(accountIndex: number): Promise<string | null> {
+  try {
+    if (!chrome.tabs || !chrome.scripting) return null;
+
+    const tabs = await chrome.tabs.query({ url: '*://mail.google.com/*' });
+    if (!tabs || tabs.length === 0) return null;
+
+    for (const tab of tabs) {
+      if (tab.id) {
+        try {
+          const results = await chrome.scripting.executeScript({
+            target: { tabId: tab.id },
+            func: async (idx: number) => {
+              try {
+                const res = await fetch(`/mail/u/${idx}/feed/atom/?timestamp=${Date.now()}`, {
+                  credentials: 'include',
+                  headers: {
+                    'Accept': 'application/atom+xml, text/xml, */*',
+                  },
+                });
+                if (res.ok) {
+                  const text = await res.text();
+                  if (text.includes('<feed')) {
+                    return text;
+                  }
+                }
+              } catch (e) {
+                // Ignore tab fetch error
+              }
+              return null;
+            },
+            args: [accountIndex],
+          });
+
+          const xml = results?.[0]?.result;
+          if (xml && typeof xml === 'string' && xml.includes('<feed')) {
+            return xml;
+          }
+        } catch {
+          // Tab may be discarded or restricted
+        }
+      }
+    }
+  } catch (err) {
+    console.warn('Fallback tab fetch error:', err);
+  }
+  return null;
+}
+
 export async function fetchAccountFeed(accountIndex: number): Promise<{
   success: boolean;
   status: 'connected' | 'unauthorized' | 'error';
   data?: ParseResult;
   error?: string;
 }> {
-  const url = `https://mail.google.com/mail/u/${accountIndex}/feed/atom?timestamp=${Date.now()}`;
+  // Always include trailing slash to avoid 302 redirects
+  const url = `https://mail.google.com/mail/u/${accountIndex}/feed/atom/?timestamp=${Date.now()}`;
 
   try {
     const res = await fetch(url, {
@@ -107,35 +160,58 @@ export async function fetchAccountFeed(accountIndex: number): Promise<{
       },
     });
 
-    if (res.status === 401) {
-      return { success: false, status: 'unauthorized', error: 'Sessão não autenticada no navegador.' };
+    if (res.ok) {
+      const xmlText = await res.text();
+      if (xmlText.includes('<feed') && !xmlText.includes('<!DOCTYPE html')) {
+        const parsed = parseGmailAtomFeed(xmlText, accountIndex);
+        return {
+          success: true,
+          status: 'connected',
+          data: parsed,
+        };
+      }
     }
 
-    if (!res.ok) {
+    // If direct fetch was blocked by CORS/401, try the tab fallback bridge
+    const tabXml = await fetchViaGmailTab(accountIndex);
+    if (tabXml) {
+      const parsed = parseGmailAtomFeed(tabXml, accountIndex);
       return {
-        success: false,
-        status: res.status === 404 ? 'unauthorized' : 'error',
-        error: `Erro HTTP ${res.status}: ${res.statusText}`,
+        success: true,
+        status: 'connected',
+        data: parsed,
       };
     }
 
-    const xmlText = await res.text();
-    // Validate that it looks like XML and not a login HTML redirect
-    if (!xmlText.includes('<feed') || xmlText.includes('<!DOCTYPE html')) {
-      return { success: false, status: 'unauthorized', error: 'Login necessário no Gmail.' };
+    if (res.status === 401) {
+      return {
+        success: false,
+        status: 'unauthorized',
+        error: 'Sessão do Gmail requer autenticação ou uma aba aberta no navegador.',
+      };
     }
 
-    const parsed = parseGmailAtomFeed(xmlText, accountIndex);
     return {
-      success: true,
-      status: 'connected',
-      data: parsed,
+      success: false,
+      status: res.status === 404 ? 'unauthorized' : 'error',
+      error: `Erro HTTP ${res.status}: ${res.statusText}`,
     };
   } catch (err: any) {
+    // Also try tab fallback on network/CORS error
+    const tabXml = await fetchViaGmailTab(accountIndex);
+    if (tabXml) {
+      const parsed = parseGmailAtomFeed(tabXml, accountIndex);
+      return {
+        success: true,
+        status: 'connected',
+        data: parsed,
+      };
+    }
+
     return {
       success: false,
       status: 'error',
-      error: err?.message || 'Falha na conexão de rede.',
+      error: err?.message || 'Falha na conexão com o Gmail.',
     };
   }
 }
@@ -153,7 +229,6 @@ export async function checkAllAccounts(settings: ISettings): Promise<{
 
     if (res.success && res.data) {
       const email = res.data.email;
-      // Check if user chose to ignore this account
       const isIgnored = settings.ignoredAccounts.includes(email);
 
       accounts.push({
@@ -169,7 +244,6 @@ export async function checkAllAccounts(settings: ISettings): Promise<{
         allEmails.push(...res.data.emails);
       }
     } else {
-      // If index 0 failed, record it so user knows they need to log in to Gmail
       if (i === 0) {
         accounts.push({
           index: 0,
@@ -181,12 +255,10 @@ export async function checkAllAccounts(settings: ISettings): Promise<{
           errorMessage: res.error,
         });
       }
-      // Stop probing further accounts once an index is unauthorized
       break;
     }
   }
 
-  // Sort emails by newest first
   allEmails.sort((a, b) => new Date(b.issued).getTime() - new Date(a.issued).getTime());
 
   return { accounts, emails: allEmails };

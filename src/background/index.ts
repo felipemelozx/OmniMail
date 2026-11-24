@@ -22,6 +22,44 @@ import { ExtensionMessage, ExtensionDataResponse, IEmail } from '../common/types
 const ALARM_NAME = 'GMAIL_CHECK_ALARM';
 let isChecking = false;
 
+async function setupNetRules(): Promise<void> {
+  if (!chrome.declarativeNetRequest) return;
+  try {
+    await chrome.declarativeNetRequest.updateDynamicRules({
+      removeRuleIds: [1001],
+      addRules: [
+        {
+          id: 1001,
+          priority: 1,
+          action: {
+            type: chrome.declarativeNetRequest.RuleActionType.MODIFY_HEADERS,
+            requestHeaders: [
+              {
+                header: 'Origin',
+                operation: chrome.declarativeNetRequest.HeaderOperation.REMOVE,
+              },
+              {
+                header: 'Referer',
+                operation: chrome.declarativeNetRequest.HeaderOperation.SET,
+                value: 'https://mail.google.com/',
+              },
+            ],
+          },
+          condition: {
+            urlFilter: '||mail.google.com/mail/*',
+            resourceTypes: [chrome.declarativeNetRequest.ResourceType.XMLHTTPREQUEST],
+          },
+        },
+      ],
+    });
+  } catch (err) {
+    console.warn('DeclarativeNetRequest setup warning:', err);
+  }
+}
+
+// Ensure rules are registered immediately
+setupNetRules();
+
 async function setupAlarm(intervalMinutes: number): Promise<void> {
   const period = Math.max(0.5, intervalMinutes || 1);
   await chrome.alarms.clear(ALARM_NAME);
@@ -85,12 +123,14 @@ export async function performCheck(): Promise<{
 
 // Background startup and lifecycle
 chrome.runtime.onInstalled.addListener(async () => {
+  await setupNetRules();
   const settings = await getSettings();
   await setupAlarm(settings.pollIntervalMinutes);
   await performCheck();
 });
 
 chrome.runtime.onStartup.addListener(async () => {
+  await setupNetRules();
   const settings = await getSettings();
   await setupAlarm(settings.pollIntervalMinutes);
   await performCheck();

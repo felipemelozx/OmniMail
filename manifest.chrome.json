@@ -7,10 +7,15 @@
     "alarms",
     "notifications",
     "storage",
-    "cookies"
+    "cookies",
+    "declarativeNetRequest",
+    "tabs",
+    "scripting"
   ],
   "host_permissions": [
-    "https://mail.google.com/*"
+    "https://*.google.com/*",
+    "https://mail.google.com/*",
+    "https://accounts.google.com/*"
   ],
   "background": {
     "service_worker": "background.js",
