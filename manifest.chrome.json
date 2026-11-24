@@ -10,7 +10,8 @@
     "cookies",
     "declarativeNetRequest",
     "tabs",
-    "scripting"
+    "scripting",
+    "offscreen"
   ],
   "host_permissions": [
     "https://*.google.com/*",

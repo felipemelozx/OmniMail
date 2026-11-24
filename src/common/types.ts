@@ -21,8 +21,11 @@ export interface IAccount {
   errorMessage?: string;
 }
 
+export type NotificationMode = 'all' | 'sound-only' | 'visual-only' | 'none';
+
 export interface ISettings {
   pollIntervalMinutes: number;
+  notificationMode: NotificationMode;
   notificationsEnabled: boolean;
   soundEnabled: boolean;
   theme: 'light' | 'dark' | 'system';
@@ -34,7 +37,8 @@ export type ExtensionMessage =
   | { type: 'REFRESH_NOW' }
   | { type: 'GET_SETTINGS' }
   | { type: 'UPDATE_SETTINGS'; payload: Partial<ISettings> }
-  | { type: 'MARK_AS_READ_LOCAL'; payload: { emailId: string } };
+  | { type: 'MARK_AS_READ_LOCAL'; payload: { emailId: string } }
+  | { type: 'PLAY_TEST_SOUND' };
 
 export interface ExtensionDataResponse {
   accounts: IAccount[];

@@ -14,6 +14,7 @@ import { checkAllAccounts } from './gmailService';
 import { updateBadge } from './badge';
 import {
   notifyNewEmails,
+  playNotificationSound,
   handleNotificationClick,
   handleNotificationButtonClick,
 } from './notifications';
@@ -197,6 +198,12 @@ chrome.runtime.onMessage.addListener(
             await setupAlarm(updated.pollIntervalMinutes);
           }
           sendResponse(updated);
+          return;
+        }
+
+        if (message.type === 'PLAY_TEST_SOUND') {
+          await playNotificationSound();
+          sendResponse({ success: true });
           return;
         }
 

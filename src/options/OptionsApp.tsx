@@ -7,8 +7,9 @@ import {
   Users,
   CheckCircle,
   ShieldCheck,
+  Radio,
 } from 'lucide-react';
-import { ISettings, IAccount, ExtensionDataResponse } from '../common/types';
+import { ISettings, IAccount, ExtensionDataResponse, NotificationMode } from '../common/types';
 import { DEFAULT_SETTINGS } from '../common/storage';
 
 export const OptionsApp: React.FC = () => {
@@ -16,6 +17,7 @@ export const OptionsApp: React.FC = () => {
   const [accounts, setAccounts] = useState<IAccount[]>([]);
   const [savedSuccess, setSavedSuccess] = useState(false);
   const [testNotifSuccess, setTestNotifSuccess] = useState(false);
+  const [testSoundSuccess, setTestSoundSuccess] = useState(false);
 
   // Load current settings and detected accounts
   useEffect(() => {
@@ -66,9 +68,10 @@ export const OptionsApp: React.FC = () => {
   };
 
   const handleTestNotification = () => {
+    const iconUrl = chrome.runtime.getURL('icons/icon-128.png');
     chrome.notifications.create(`test_${Date.now()}`, {
       type: 'basic',
-      iconUrl: 'icons/icon-128.png',
+      iconUrl,
       title: 'Gmail Checker (Teste)',
       message: 'Esta é uma notificação de teste para verificar as permissões do sistema.',
       priority: 2,
@@ -76,6 +79,22 @@ export const OptionsApp: React.FC = () => {
     setTestNotifSuccess(true);
     setTimeout(() => setTestNotifSuccess(false), 2500);
   };
+
+  const handleTestSound = () => {
+    chrome.runtime.sendMessage({ type: 'PLAY_TEST_SOUND' });
+    setTestSoundSuccess(true);
+    setTimeout(() => setTestSoundSuccess(false), 2000);
+  };
+
+  const currentMode: NotificationMode =
+    settings.notificationMode ||
+    (settings.notificationsEnabled
+      ? settings.soundEnabled
+        ? 'all'
+        : 'visual-only'
+      : settings.soundEnabled
+      ? 'sound-only'
+      : 'none');
 
   return (
     <div className="max-w-2xl mx-auto py-10 px-4">
@@ -136,51 +155,100 @@ export const OptionsApp: React.FC = () => {
           </div>
         </section>
 
-        {/* Notificações e Sons */}
+        {/* Estilo de Notificação */}
         <section className="bg-white dark:bg-zinc-900 rounded-xl p-6 shadow-xs border border-gray-200 dark:border-zinc-800">
           <div className="flex items-start space-x-4">
             <div className="p-2.5 rounded-lg bg-blue-50 dark:bg-blue-950/50 text-blue-600 dark:text-blue-400">
               <Bell className="w-5 h-5" />
             </div>
             <div className="flex-1">
-              <div className="flex items-center justify-between">
-                <div>
-                  <h2 className="text-base font-semibold text-gray-900 dark:text-white">
-                    Notificações do Sistema
-                  </h2>
-                  <p className="text-xs text-gray-500 dark:text-zinc-400 mt-0.5">
-                    Receba banners nativos no canto da tela quando novos e-mails chegarem.
-                  </p>
-                </div>
-                <input
-                  type="checkbox"
-                  checked={settings.notificationsEnabled}
-                  onChange={(e) => handleSave({ notificationsEnabled: e.target.checked })}
-                  className="w-5 h-5 accent-red-600 rounded cursor-pointer"
-                />
+              <h2 className="text-base font-semibold text-gray-900 dark:text-white">
+                Estilo de Notificação & Sons
+              </h2>
+              <p className="text-xs text-gray-500 dark:text-zinc-400 mt-0.5">
+                Escolha como deseja ser alertado quando novos e-mails chegarem.
+              </p>
+
+              {/* Opções de Modo */}
+              <div className="mt-4 space-y-2.5">
+                {[
+                  {
+                    id: 'sound-only',
+                    title: 'Apenas Som (Sem notificação no sistema)',
+                    desc: 'Toca um som suave de novo e-mail sem abrir janelas ou banners no sistema operacional.',
+                    icon: <Volume2 className="w-4 h-4 text-emerald-500" />,
+                  },
+                  {
+                    id: 'all',
+                    title: 'Completo (Banner no sistema + Som)',
+                    desc: 'Mostra o banner na tela e toca o alerta sonoro.',
+                    icon: <Bell className="w-4 h-4 text-blue-500" />,
+                  },
+                  {
+                    id: 'visual-only',
+                    title: 'Apenas Banner Visual (Silencioso)',
+                    desc: 'Exibe a notificação na tela sem emitir nenhum som.',
+                    icon: <Radio className="w-4 h-4 text-purple-500" />,
+                  },
+                  {
+                    id: 'none',
+                    title: 'Desativado',
+                    desc: 'Apenas atualiza o contador numérico no ícone da extensão.',
+                    icon: <CheckCircle className="w-4 h-4 text-gray-400" />,
+                  },
+                ].map((opt) => (
+                  <label
+                    key={opt.id}
+                    className={`flex items-start p-3 rounded-lg border cursor-pointer transition ${
+                      currentMode === opt.id
+                        ? 'border-blue-500 bg-blue-50/40 dark:bg-blue-950/30'
+                        : 'border-gray-200 dark:border-zinc-800 hover:bg-gray-50 dark:hover:bg-zinc-800/50'
+                    }`}
+                  >
+                    <input
+                      type="radio"
+                      name="notificationMode"
+                      value={opt.id}
+                      checked={currentMode === opt.id}
+                      onChange={() => {
+                        const m = opt.id as NotificationMode;
+                        handleSave({
+                          notificationMode: m,
+                          notificationsEnabled: m === 'all' || m === 'visual-only',
+                          soundEnabled: m === 'all' || m === 'sound-only',
+                        });
+                      }}
+                      className="mt-1 w-4 h-4 text-blue-600 accent-blue-600"
+                    />
+                    <div className="ml-3 flex-1">
+                      <div className="flex items-center space-x-1.5">
+                        {opt.icon}
+                        <span className="text-xs font-semibold text-gray-900 dark:text-white">
+                          {opt.title}
+                        </span>
+                      </div>
+                      <p className="text-[11px] text-gray-500 dark:text-zinc-400 mt-0.5">
+                        {opt.desc}
+                      </p>
+                    </div>
+                  </label>
+                ))}
               </div>
 
-              <div className="mt-4 pt-4 border-t border-gray-100 dark:border-zinc-800 flex items-center justify-between">
-                <div className="flex items-center space-x-3">
-                  <Volume2 className="w-4 h-4 text-gray-400" />
-                  <span className="text-xs text-gray-700 dark:text-zinc-300">
-                    Alerta sonoro ao receber novidades
-                  </span>
-                </div>
-                <input
-                  type="checkbox"
-                  checked={settings.soundEnabled}
-                  onChange={(e) => handleSave({ soundEnabled: e.target.checked })}
-                  className="w-4 h-4 accent-red-600 rounded cursor-pointer"
-                />
-              </div>
+              {/* Botões de Teste */}
+              <div className="mt-5 pt-4 border-t border-gray-100 dark:border-zinc-800 flex items-center space-x-3">
+                <button
+                  onClick={handleTestSound}
+                  className="px-3.5 py-1.5 text-xs font-medium text-emerald-700 dark:text-emerald-300 bg-emerald-50 dark:bg-emerald-950/40 hover:bg-emerald-100 dark:hover:bg-emerald-900/40 rounded-lg transition"
+                >
+                  {testSoundSuccess ? '🎵 Tocando som!' : '🔊 Testar som do e-mail'}
+                </button>
 
-              <div className="mt-4 pt-2">
                 <button
                   onClick={handleTestNotification}
-                  className="px-3 py-1.5 text-xs font-medium text-blue-600 dark:text-blue-400 bg-blue-50 dark:bg-blue-950/40 hover:bg-blue-100 rounded-md transition"
+                  className="px-3.5 py-1.5 text-xs font-medium text-blue-700 dark:text-blue-300 bg-blue-50 dark:bg-blue-950/40 hover:bg-blue-100 dark:hover:bg-blue-900/40 rounded-lg transition"
                 >
-                  {testNotifSuccess ? 'Notificação enviada!' : 'Testar notificação agora'}
+                  {testNotifSuccess ? 'Notificação enviada!' : '🔔 Testar notificação do sistema'}
                 </button>
               </div>
             </div>

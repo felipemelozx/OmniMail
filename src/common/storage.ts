@@ -2,6 +2,7 @@ import { ISettings, IAccount, IEmail } from './types';
 
 export const DEFAULT_SETTINGS: ISettings = {
   pollIntervalMinutes: 1,
+  notificationMode: 'all',
   notificationsEnabled: true,
   soundEnabled: true,
   theme: 'system',
