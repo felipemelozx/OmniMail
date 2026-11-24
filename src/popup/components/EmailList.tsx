@@ -8,8 +8,7 @@ interface EmailListProps {
   accounts: IAccount[];
   selectedAccount: string | 'all';
   isLoading: boolean;
-  onMarkAsRead: (emailId: string) => void;
-  onOpenEmail: (url: string) => void;
+  onSelectEmail: (emailId: string) => void;
   onOpenGmail: () => void;
   onRefresh: () => void;
 }
@@ -19,8 +18,7 @@ export const EmailList: React.FC<EmailListProps> = ({
   accounts,
   selectedAccount,
   isLoading,
-  onMarkAsRead,
-  onOpenEmail,
+  onSelectEmail,
   onOpenGmail,
   onRefresh,
 }) => {
@@ -61,8 +59,7 @@ export const EmailList: React.FC<EmailListProps> = ({
           key={email.id}
           email={email}
           showAccountBadge={showAccountBadge}
-          onMarkAsRead={onMarkAsRead}
-          onOpenEmail={onOpenEmail}
+          onSelect={onSelectEmail}
         />
       ))}
     </div>

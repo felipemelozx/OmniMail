@@ -18,7 +18,67 @@ import {
   handleNotificationClick,
   handleNotificationButtonClick,
 } from './notifications';
-import { ExtensionMessage, ExtensionDataResponse, IEmail } from '../common/types';
+import { ExtensionMessage, ExtensionDataResponse, IEmail, EmailActionType } from '../common/types';
+import { fetchEmailBody, performEmailAction, diagnoseEmail } from './gmailActions';
+
+/** Mirror a successful Gmail action into local storage + badge (no full refresh needed). */
+async function applyLocalAction(
+  emailId: string,
+  action: EmailActionType
+): Promise<{ emails: IEmail[]; accounts: Awaited<ReturnType<typeof getStoredAccounts>> }> {
+  const [emails, accounts, settings] = await Promise.all([getStoredEmails(), getStoredAccounts(), getSettings()]);
+  const target = emails.find((e) => e.id === emailId);
+  if (!target) return { emails, accounts };
+
+  const account = accounts.find((a) => a.email === target.accountEmail);
+  const wasUnread = !target.isRead;
+  let nextEmails = emails;
+
+  if (action === 'read') {
+    target.isRead = true;
+    if (account && wasUnread) account.unreadCount = Math.max(0, account.unreadCount - 1);
+  } else if (action === 'unread') {
+    target.isRead = false;
+    if (account && !wasUnread) account.unreadCount += 1;
+  } else {
+    nextEmails = emails.filter((e) => e.id !== emailId);
+    if (account && wasUnread) account.unreadCount = Math.max(0, account.unreadCount - 1);
+  }
+
+  await Promise.all([saveStoredEmails(nextEmails), saveStoredAccounts(accounts)]);
+  const totalUnread = accounts
+    .filter((a) => !settings.ignoredAccounts.includes(a.email))
+    .reduce((sum, a) => sum + (a.unreadCount || 0), 0);
+  await updateBadge(totalUnread);
+
+  return { emails: nextEmails, accounts };
+}
+
+// Debug helpers for the proof of concept (run from the background console):
+//   await omnimailDebug.body(0)   -> fetch body of the first stored email
+//   await omnimailDebug.read(0)   -> mark the first stored email as read in Gmail
+(globalThis as any).omnimailDebug = {
+  async diagnose(i = 0) {
+    const emails = await getStoredEmails();
+    const report = await diagnoseEmail(emails[i]);
+    console.log(JSON.stringify(report, null, 2));
+    return report;
+  },
+  async body(i = 0) {
+    const emails = await getStoredEmails();
+    return fetchEmailBody(emails[i]);
+  },
+  async read(i = 0) {
+    const emails = await getStoredEmails();
+    await performEmailAction(emails[i], 'read');
+    return applyLocalAction(emails[i].id, 'read');
+  },
+  async unread(i = 0) {
+    const emails = await getStoredEmails();
+    await performEmailAction(emails[i], 'unread');
+    return applyLocalAction(emails[i].id, 'unread');
+  },
+};
 
 const ALARM_NAME = 'GMAIL_CHECK_ALARM';
 let isChecking = false;
@@ -26,6 +86,11 @@ let isChecking = false;
 async function setupNetRules(): Promise<void> {
   if (!chrome.declarativeNetRequest) return;
   try {
+    const actionType = (chrome.declarativeNetRequest as any).RuleActionType?.MODIFY_HEADERS ?? 'modifyHeaders';
+    const headerRemove = (chrome.declarativeNetRequest as any).HeaderOperation?.REMOVE ?? 'remove';
+    const headerSet = (chrome.declarativeNetRequest as any).HeaderOperation?.SET ?? 'set';
+    const resourceType = (chrome.declarativeNetRequest as any).ResourceType?.XMLHTTPREQUEST ?? 'xmlhttprequest';
+
     await chrome.declarativeNetRequest.updateDynamicRules({
       removeRuleIds: [1001],
       addRules: [
@@ -33,22 +98,22 @@ async function setupNetRules(): Promise<void> {
           id: 1001,
           priority: 1,
           action: {
-            type: chrome.declarativeNetRequest.RuleActionType.MODIFY_HEADERS,
+            type: actionType as any,
             requestHeaders: [
               {
                 header: 'Origin',
-                operation: chrome.declarativeNetRequest.HeaderOperation.REMOVE,
+                operation: headerRemove as any,
               },
               {
                 header: 'Referer',
-                operation: chrome.declarativeNetRequest.HeaderOperation.SET,
+                operation: headerSet as any,
                 value: 'https://mail.google.com/',
               },
             ],
           },
           condition: {
             urlFilter: '||mail.google.com/mail/*',
-            resourceTypes: [chrome.declarativeNetRequest.ResourceType.XMLHTTPREQUEST],
+            resourceTypes: [resourceType as any],
           },
         },
       ],
@@ -215,6 +280,25 @@ chrome.runtime.onMessage.addListener(
             await saveStoredEmails(emails);
           }
           sendResponse({ success: true });
+          return;
+        }
+
+        if (message.type === 'GET_EMAIL_BODY') {
+          const emails = await getStoredEmails();
+          const target = emails.find((e) => e.id === message.payload.emailId);
+          if (!target) throw new Error('Email não encontrado.');
+          const body = await fetchEmailBody(target);
+          sendResponse(body);
+          return;
+        }
+
+        if (message.type === 'EMAIL_ACTION') {
+          const emails = await getStoredEmails();
+          const target = emails.find((e) => e.id === message.payload.emailId);
+          if (!target) throw new Error('Email não encontrado.');
+          await performEmailAction(target, message.payload.action);
+          const updated = await applyLocalAction(target.id, message.payload.action);
+          sendResponse({ success: true, ...updated });
           return;
         }
 

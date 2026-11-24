@@ -93,7 +93,7 @@ export function parseGmailAtomFeed(xml: string, accountIndex: number): ParseResu
 /**
  * Retrieve session cookies manually for environments with strict cookie partitioning (Firefox / Zen Browser).
  */
-async function getCookieHeader(): Promise<string> {
+export async function getCookieHeader(): Promise<string> {
   try {
     if (!chrome.cookies) return '';
 

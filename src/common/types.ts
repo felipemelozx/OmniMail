@@ -32,12 +32,36 @@ export interface ISettings {
   ignoredAccounts: string[];
 }
 
+export type EmailActionType = 'read' | 'unread' | 'archive' | 'trash' | 'spam';
+
+export interface IEmailAttachment {
+  name: string;
+  mimeType: string;
+  size: number;
+  partId: string;
+  downloadUrl: string;
+}
+
+export interface IEmailBody {
+  emailId: string;
+  subject: string;
+  from: string;
+  to: string;
+  cc: string;
+  date: string;
+  html?: string;
+  text?: string;
+  attachments: IEmailAttachment[];
+}
+
 export type ExtensionMessage =
   | { type: 'GET_DATA' }
   | { type: 'REFRESH_NOW' }
   | { type: 'GET_SETTINGS' }
   | { type: 'UPDATE_SETTINGS'; payload: Partial<ISettings> }
   | { type: 'MARK_AS_READ_LOCAL'; payload: { emailId: string } }
+  | { type: 'GET_EMAIL_BODY'; payload: { emailId: string } }
+  | { type: 'EMAIL_ACTION'; payload: { emailId: string; action: EmailActionType } }
   | { type: 'PLAY_TEST_SOUND' };
 
 export interface ExtensionDataResponse {
