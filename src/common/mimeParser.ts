@@ -160,7 +160,19 @@ function decodePartBody(part: IMimePart): { text: string; size: number; bytes?: 
     return { text: bytesToString(bytes, charset), size: bytes.length, bytes };
   }
   // 7bit / 8bit / binary: the text is already decoded by the transport
-  return { text: part.body, size: part.body.length };
+  const bytes = new TextEncoder().encode(part.body);
+  return { text: part.body, size: part.body.length, bytes };
+}
+
+export function uint8ArrayToBase64(bytes: Uint8Array): string {
+  let binary = '';
+  const len = bytes.byteLength;
+  const chunkSize = 0x8000;
+  for (let i = 0; i < len; i += chunkSize) {
+    const chunk = bytes.subarray(i, Math.min(i + chunkSize, len));
+    binary += String.fromCharCode.apply(null, chunk as unknown as number[]);
+  }
+  return btoa(binary);
 }
 
 function parsePart(raw: string, partId: string, out: IMimePart[]): void {
@@ -171,8 +183,10 @@ function parsePart(raw: string, partId: string, out: IMimePart[]): void {
   if (contentType.startsWith('multipart/') && params.boundary) {
     const boundary = params.boundary;
     const escaped = boundary.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-    const sections = body.split(new RegExp(`\\r?\\n?--${escaped}(?:--)?[ \\t]*\\r?\\n?`));
-    // First chunk is the preamble, last chunk is epilogue after closing boundary
+    const closeIdx = body.search(new RegExp(`\\r?\\n?--${escaped}--`));
+    const contentBody = closeIdx !== -1 ? body.slice(0, closeIdx) : body;
+    const sections = contentBody.split(new RegExp(`\\r?\\n?--${escaped}[ \\t]*(?:\\r?\\n|$)`));
+    // First chunk is the preamble
     const children = sections.slice(1).filter((s) => s.trim().length > 0);
     children.forEach((child, i) => parsePart(child, `${partId}.${i}`, out));
     return;
@@ -214,10 +228,39 @@ export function parseMimeMessage(raw: string): IParsedMessage {
 
     const decoded = decodePartBody(part);
 
-    if (contentId && contentType.startsWith('image/') && decoded.bytes && decoded.bytes.length < 1_500_000) {
-      const b64 = part.body.replace(/[^A-Za-z0-9+/=]/g, '');
-      inlineImages.set(contentId, `data:${contentType};base64,${b64}`);
-      if (!filename || disposition.value === 'inline') continue;
+    const encoding = (part.headers.get('content-transfer-encoding') || '7bit').toLowerCase().trim();
+    const isImage = contentType.startsWith('image/');
+    if (isImage && (contentId || disposition.value === 'inline' || filename)) {
+      let b64 = '';
+      if (encoding === 'base64') {
+        b64 = part.body.replace(/[^A-Za-z0-9+/=]/g, '');
+      } else if (decoded.bytes && decoded.bytes.length > 0) {
+        b64 = uint8ArrayToBase64(decoded.bytes);
+      }
+
+      if (b64 && (!decoded.bytes || decoded.bytes.length < 25_000_000)) {
+        const dataUri = `data:${contentType};base64,${b64}`;
+        if (contentId) {
+          inlineImages.set(contentId, dataUri);
+          inlineImages.set(contentId.toLowerCase(), dataUri);
+          if (contentId.includes('@')) {
+            const shortId = contentId.split('@')[0];
+            inlineImages.set(shortId, dataUri);
+            inlineImages.set(shortId.toLowerCase(), dataUri);
+          }
+        }
+        if (filename) {
+          inlineImages.set(filename, dataUri);
+          inlineImages.set(filename.toLowerCase(), dataUri);
+        }
+        const contentLocation = (part.headers.get('content-location') || '').trim();
+        if (contentLocation) {
+          inlineImages.set(contentLocation, dataUri);
+          inlineImages.set(contentLocation.toLowerCase(), dataUri);
+        }
+
+        if (disposition.value === 'inline' && !filename) continue;
+      }
     }
 
     if (filename || isAttachment) {
@@ -231,7 +274,23 @@ export function parseMimeMessage(raw: string): IParsedMessage {
   }
 
   if (html && inlineImages.size > 0) {
-    html = html.replace(/cid:([^"'\s)>]+)/gi, (m, cid: string) => inlineImages.get(cid) || m);
+    html = html.replace(/cid:([^"'\s)>]+)/gi, (m, rawCid: string) => {
+      const cleanCid = rawCid.replace(/^<|>$/g, '').trim();
+      let decodedCid = cleanCid;
+      try {
+        decodedCid = decodeURIComponent(cleanCid);
+      } catch {
+        // ignore
+      }
+      return (
+        inlineImages.get(cleanCid) ||
+        inlineImages.get(decodedCid) ||
+        inlineImages.get(cleanCid.toLowerCase()) ||
+        inlineImages.get(decodedCid.toLowerCase()) ||
+        (cleanCid.includes('@') ? inlineImages.get(cleanCid.split('@')[0]) : undefined) ||
+        m
+      );
+    });
   }
 
   return {

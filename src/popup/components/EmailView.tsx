@@ -11,7 +11,6 @@ import {
   Reply,
   ExternalLink,
   Paperclip,
-  Image as ImageIcon,
   RefreshCw,
   AlertTriangle,
   Loader2,
@@ -54,29 +53,110 @@ function formatSize(bytes: number): string {
   return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
 }
 
-function hasRemoteImages(html: string): boolean {
-  return /<img[^>]+src=["']?https?:/i.test(html) || /url\(\s*['"]?https?:/i.test(html);
-}
+function buildSrcDoc(body: IEmailBody): string {
+  if (!body.html) {
+    const textContent = escapeHtml(body.text || '');
+    return `<!DOCTYPE html>
+<html>
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="referrer" content="no-referrer">
+  <base target="_blank">
+  <style>
+    body {
+      margin: 0;
+      padding: 16px;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+      font-size: 14px;
+      line-height: 1.6;
+      color: #202124;
+      background-color: #ffffff;
+      word-break: break-word;
+    }
+    pre {
+      white-space: pre-wrap;
+      word-break: break-word;
+      font-family: inherit;
+      margin: 0;
+    }
+  </style>
+</head>
+<body>
+  <pre>${textContent}</pre>
+</body>
+</html>`;
+  }
 
-function buildSrcDoc(body: IEmailBody, showImages: boolean): string {
-  const imgSrc = showImages ? 'img-src * data: blob:;' : 'img-src data:;';
-  const csp = `default-src 'none'; style-src 'unsafe-inline' *; font-src * data:; ${imgSrc}`;
-  const content = body.html
-    ? body.html
-    : `<pre style="white-space:pre-wrap;word-wrap:break-word;font-family:inherit;margin:0">${escapeHtml(
-        body.text || ''
-      )}</pre>`;
+  let html = body.html;
 
-  return `<!DOCTYPE html><html><head><meta charset="utf-8">
-<meta http-equiv="Content-Security-Policy" content="${csp}">
-<base target="_blank">
-<style>
-  html,body{margin:0;padding:0;background:#fff;color:#111;}
-  body{padding:12px 14px;font-family:-apple-system,Segoe UI,Roboto,Helvetica,Arial,sans-serif;font-size:14px;line-height:1.5;word-wrap:break-word;overflow-wrap:anywhere;}
-  img{max-width:100%;height:auto;}
-  table{max-width:100%;}
-  a{color:#1a73e8;}
-</style></head><body>${content}</body></html>`;
+  // Enhancements injected into the head:
+  // - meta referrer="no-referrer": loads all external images/photos without extension referrer restrictions
+  // - base target="_blank": ensures links open in new tabs instead of navigating the sandboxed iframe
+  // - meta viewport: helps responsive email templates scale properly
+  // - anchor script: enables in-email internal #hash anchor links to scroll smoothly
+  const injectedHead = `
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="referrer" content="no-referrer">
+  <base target="_blank">
+  <style>
+    html {
+      overflow-x: auto;
+      -webkit-text-size-adjust: 100%;
+    }
+    body {
+      word-break: normal;
+    }
+    a {
+      cursor: pointer;
+    }
+  </style>
+  <script>
+    document.addEventListener('click', function(e) {
+      var el = e.target;
+      while (el && el.tagName !== 'A') el = el.parentElement;
+      if (!el) return;
+      var href = el.getAttribute('href');
+      if (href && href.startsWith('#') && href.length > 1) {
+        e.preventDefault();
+        var targetId = href.slice(1);
+        var targetEl = document.getElementById(targetId) || document.querySelector('[name="' + targetId + '"]');
+        if (targetEl) targetEl.scrollIntoView({ behavior: 'smooth' });
+      }
+    }, true);
+  </script>
+`;
+
+  const hasHead = /<head[^>]*>/i.test(html);
+  const hasHtml = /<html[^>]*>/i.test(html);
+
+  if (hasHead) {
+    return html.replace(/<head([^>]*)>/i, `<head$1>${injectedHead}`);
+  } else if (hasHtml) {
+    return html.replace(/<html([^>]*)>/i, `<html$1><head>${injectedHead}</head>`);
+  } else {
+    return `<!DOCTYPE html>
+<html>
+<head>
+  ${injectedHead}
+  <style>
+    body {
+      margin: 0;
+      padding: 16px;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+      font-size: 14px;
+      line-height: 1.5;
+      background: #ffffff;
+      color: #202124;
+    }
+  </style>
+</head>
+<body>
+  ${html}
+</body>
+</html>`;
+  }
 }
 
 function getGmailMessageUrl(email: IEmail): string {
@@ -97,7 +177,6 @@ export const EmailView: React.FC<EmailViewProps> = ({
   const [body, setBody] = useState<IEmailBody | null>(null);
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState<string | null>(null);
-  const [showImages, setShowImages] = useState(false);
   const [busyAction, setBusyAction] = useState<EmailActionType | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
   const [confirming, setConfirming] = useState<'trash' | 'spam' | null>(null);
@@ -143,7 +222,6 @@ export const EmailView: React.FC<EmailViewProps> = ({
     setBody(null);
     setLoading(true);
     setLoadError(null);
-    setShowImages(false);
     setActionError(null);
     setConfirming(null);
 
@@ -170,8 +248,7 @@ export const EmailView: React.FC<EmailViewProps> = ({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [email.id, reloadKey]);
 
-  const srcDoc = useMemo(() => (body ? buildSrcDoc(body, showImages) : ''), [body, showImages]);
-  const remoteImages = useMemo(() => !!body?.html && hasRemoteImages(body.html), [body]);
+  const srcDoc = useMemo(() => (body ? buildSrcDoc(body) : ''), [body]);
 
   const openTab = (url: string) => chrome.tabs.create({ url });
 
@@ -338,24 +415,9 @@ export const EmailView: React.FC<EmailViewProps> = ({
 
         {!loading && body && (
           <>
-            {remoteImages && !showImages && (
-              <div className="flex items-center justify-between px-4 py-1.5 text-xs bg-gray-50 dark:bg-zinc-950 text-gray-600 dark:text-zinc-400 border-b border-gray-100 dark:border-zinc-800 flex-shrink-0">
-                <span className="inline-flex items-center">
-                  <ImageIcon className="w-3.5 h-3.5 mr-1.5" />
-                  Imagens externas bloqueadas
-                </span>
-                <button
-                  onClick={() => setShowImages(true)}
-                  className="text-blue-600 dark:text-blue-400 font-medium hover:underline"
-                >
-                  Mostrar imagens
-                </button>
-              </div>
-            )}
-
             <iframe
               title="Conteúdo do email"
-              sandbox="allow-popups allow-popups-to-escape-sandbox"
+              sandbox="allow-scripts allow-popups allow-popups-to-escape-sandbox allow-forms allow-modals"
               srcDoc={srcDoc}
               className="flex-1 min-h-0 w-full border-0 bg-white"
             />
