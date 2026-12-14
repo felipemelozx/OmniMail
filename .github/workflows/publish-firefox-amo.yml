@@ -1,0 +1,141 @@
+name: Publish Firefox Extension (AMO)
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: 'Dry run (build, lint, package, and validate without publishing to AMO or creating GitHub Release)'
+        required: false
+        type: boolean
+        default: false
+      release_notes:
+        description: 'Optional custom release notes (overrides automatic git changelog)'
+        required: false
+        type: string
+        default: ''
+
+concurrency:
+  group: publish-firefox-amo-${{ github.ref }}
+  cancel-in-progress: false
+
+permissions:
+  contents: write
+
+jobs:
+  publish:
+    name: Build, Lint & Publish to Mozilla Add-ons
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: 'npm'
+
+      - name: Verify version alignment
+        id: version
+        run: node scripts/verify-version.js
+
+      - name: Check required AMO secrets
+        if: ${{ inputs.dry_run != true }}
+        env:
+          AMO_JWT_ISSUER: ${{ secrets.AMO_JWT_ISSUER }}
+          AMO_JWT_SECRET: ${{ secrets.AMO_JWT_SECRET }}
+        run: |
+          if [ -z "$AMO_JWT_ISSUER" ] || [ -z "$AMO_JWT_SECRET" ]; then
+            echo "::error::Missing AMO_JWT_ISSUER or AMO_JWT_SECRET repository secrets. Create API credentials at https://addons.mozilla.org/developers/addon/api/key/ and add them under Settings -> Secrets and variables -> Actions."
+            exit 1
+          fi
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Build, lint, and package Firefox extension
+        run: npm run package:firefox
+
+      - name: Prepare AMO submission metadata and release notes
+        env:
+          RELEASE_NOTES: ${{ inputs.release_notes }}
+        run: node scripts/prepare-amo-metadata.js
+
+      - name: Upload release artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: omnimail-firefox-v${{ steps.version.outputs.version }}
+          if-no-files-found: error
+          retention-days: 30
+          path: |
+            release/omnimail-firefox-v${{ steps.version.outputs.version }}.zip
+            release/omnimail-source-v${{ steps.version.outputs.version }}.zip
+            release/amo-metadata.json
+            release/release-notes.md
+
+      - name: Submit listed version to Mozilla Add-ons (AMO)
+        if: ${{ inputs.dry_run != true }}
+        env:
+          WEB_EXT_API_KEY: ${{ secrets.AMO_JWT_ISSUER }}
+          WEB_EXT_API_SECRET: ${{ secrets.AMO_JWT_SECRET }}
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          npx web-ext sign \
+            --channel=listed \
+            --source-dir=dist-firefox \
+            --artifacts-dir=release/amo-signed \
+            --upload-source-code="release/omnimail-source-v${VERSION}.zip" \
+            --amo-metadata="release/amo-metadata.json" \
+            --approval-timeout=0 \
+            --no-input
+
+      - name: Create or update GitHub Release
+        if: ${{ inputs.dry_run != true && startsWith(github.ref, 'refs/tags/v') }}
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG_NAME: ${{ github.ref_name }}
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          EXT_ZIP="release/omnimail-firefox-v${VERSION}.zip"
+          SRC_ZIP="release/omnimail-source-v${VERSION}.zip"
+          NOTES_FILE="release/release-notes.md"
+
+          if gh release view "$TAG_NAME" >/dev/null 2>&1; then
+            gh release upload "$TAG_NAME" "$EXT_ZIP" "$SRC_ZIP" --clobber
+            gh release edit "$TAG_NAME" --notes-file "$NOTES_FILE"
+          else
+            gh release create "$TAG_NAME" "$EXT_ZIP" "$SRC_ZIP" \
+              --title "OmniMail v${VERSION}" \
+              --notes-file "$NOTES_FILE"
+          fi
+
+      - name: Write workflow summary
+        if: success()
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+          GECKO_ID: ${{ steps.version.outputs.gecko_id }}
+          DRY_RUN: ${{ inputs.dry_run == true }}
+          IS_TAG: ${{ startsWith(github.ref, 'refs/tags/v') }}
+        run: |
+          {
+            echo "## Firefox AMO Publish Summary"
+            echo ""
+            echo "- **Version:** \`v${VERSION}\`"
+            echo "- **Gecko ID:** \`${GECKO_ID}\`"
+            echo "- **Mode:** \`$([ "$DRY_RUN" = "true" ] && echo "DRY RUN (no upload)" || echo "LIVE PUBLISH (listed)")\`"
+            echo "- **Extension package:** \`release/omnimail-firefox-v${VERSION}.zip\`"
+            echo "- **Source archive:** \`release/omnimail-source-v${VERSION}.zip\`"
+            if [ "$DRY_RUN" != "true" ]; then
+              echo "- **AMO Developer Hub:** https://addons.mozilla.org/developers/addons"
+              if [ "$IS_TAG" = "true" ]; then
+                echo "- **GitHub Release:** Updated for tag \`${GITHUB_REF_NAME}\`"
+              fi
+            fi
+          } >> "$GITHUB_STEP_SUMMARY"
