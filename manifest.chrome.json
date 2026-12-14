@@ -14,9 +14,7 @@
     "offscreen"
   ],
   "host_permissions": [
-    "https://*.google.com/*",
-    "https://mail.google.com/*",
-    "https://accounts.google.com/*"
+    "https://mail.google.com/*"
   ],
   "background": {
     "service_worker": "background.js",
