@@ -154,10 +154,7 @@ function extractAtFromHtml(html: string): string {
 async function getAtFromGmailTab(_accountIndex: number): Promise<string> {
   try {
     if (!chrome.tabs || !chrome.scripting) return '';
-    let tabs = await chrome.tabs.query({ url: '*://mail.google.com/*' });
-    if (!tabs || tabs.length === 0) {
-      tabs = await chrome.tabs.query({ url: '*://*.google.com/*' });
-    }
+    const tabs = await chrome.tabs.query({ url: '*://mail.google.com/*' });
     for (const tab of tabs) {
       if (!tab.id) continue;
       try {
@@ -288,47 +285,6 @@ export async function fetchEmailBody(email: IEmail): Promise<IEmailBody> {
 }
 
 // ---------- Actions ----------
-
-/** Step-by-step diagnostics for the proof of concept (run from background console). */
-export async function diagnoseEmail(email: IEmail): Promise<Record<string, unknown>> {
-  const report: Record<string, unknown> = {
-    emailId: email?.id,
-    link: email?.link,
-    accountIndex: email?.accountIndex,
-  };
-  const ids = email ? getMessageIds(email) : null;
-  report.messageIds = ids;
-  if (!ids) return report;
-
-  const idx = email.accountIndex;
-  const base = `https://mail.google.com/mail/u/${idx}/`;
-  const summarize = (r: IRequestResult | null) =>
-    r ? { ok: r.ok, status: r.status, length: r.text.length, start: r.text.slice(0, 200) } : null;
-
-  const directPage = await directRequest(base, { method: 'GET' });
-  report.sessionDirect = summarize(directPage);
-  report.ikDirect = directPage ? extractIk(directPage.text) || null : null;
-
-  const tabPage = await tabRequest(base, { method: 'GET' });
-  report.sessionViaTab = summarize(tabPage);
-  report.ikViaTab = tabPage ? extractIk(tabPage.text) || null : null;
-
-  report.atCookie = (await getAtCookie(idx)) ? 'present' : 'missing';
-  const ik = (report.ikDirect || report.ikViaTab) as string | null;
-  if (!ik) return report;
-
-  const omUrl = `${base}?ik=${ik}&view=om&permmsgid=msg-f:${ids.dec}`;
-  const om = await directRequest(omUrl, { method: 'GET' });
-  report.bodyDirect = summarize(om);
-  report.bodyDirectHasRaw = om ? !!extractRawFromOriginalPage(om.text) : false;
-  if (!report.bodyDirectHasRaw) {
-    const omTab = await tabRequest(omUrl, { method: 'GET' });
-    report.bodyViaTab = summarize(omTab);
-    report.bodyViaTabHasRaw = omTab ? !!extractRawFromOriginalPage(omTab.text) : false;
-  }
-  return report;
-}
-
 
 export async function performEmailAction(email: IEmail, action: EmailActionType): Promise<void> {
   const ids = getMessageIds(email);

@@ -1,8 +1,45 @@
 import { IEmail, ISettings, NotificationMode } from '../common/types';
 import { playDirectChime } from '../common/chimeAudio';
 
-// Map notification ID to destination URL
+const NOTIF_URLS_KEY = 'omnimail_notification_urls';
+const MAX_STORED_NOTIF_URLS = 50;
+
+// In-memory fallback map for notification ID -> destination URL
 const notificationUrls = new Map<string, string>();
+
+async function saveNotificationUrl(notifId: string, url: string): Promise<void> {
+  notificationUrls.set(notifId, url);
+  try {
+    const area = chrome.storage?.session ?? chrome.storage?.local;
+    if (!area) return;
+    const res = await area.get(NOTIF_URLS_KEY);
+    const map: Record<string, string> = (res[NOTIF_URLS_KEY] as Record<string, string>) || {};
+    map[notifId] = url;
+    const entries = Object.entries(map).slice(-MAX_STORED_NOTIF_URLS);
+    await area.set({ [NOTIF_URLS_KEY]: Object.fromEntries(entries) });
+  } catch {
+    // Fallback to in-memory map
+  }
+}
+
+async function popNotificationUrl(notifId: string): Promise<string | undefined> {
+  const memUrl = notificationUrls.get(notifId);
+  notificationUrls.delete(notifId);
+  try {
+    const area = chrome.storage?.session ?? chrome.storage?.local;
+    if (!area) return memUrl;
+    const res = await area.get(NOTIF_URLS_KEY);
+    const map: Record<string, string> = (res[NOTIF_URLS_KEY] as Record<string, string>) || {};
+    const storedUrl = map[notifId];
+    if (storedUrl) {
+      delete map[notifId];
+      await area.set({ [NOTIF_URLS_KEY]: map });
+    }
+    return memUrl || storedUrl;
+  } catch {
+    return memUrl;
+  }
+}
 
 /**
  * Play a synthesized audio chime via Web Audio API or HTML5 Audio.
@@ -13,8 +50,8 @@ export async function playNotificationSound(): Promise<void> {
   const played = await playDirectChime();
   if (played) return;
 
-  // Chrome MV3 Service Worker (uses chrome.offscreen)
-  if (chrome.offscreen) {
+  // Chrome MV3 Service Worker (uses chrome.offscreen; dead-code eliminated in Firefox build)
+  if (!__IS_FIREFOX__ && chrome.offscreen) {
     try {
       const hasDoc = await chrome.offscreen.hasDocument();
       if (!hasDoc) {
@@ -45,33 +82,40 @@ async function createDesktopNotification(
     contextMessage?: string;
   }
 ): Promise<void> {
-  // Always use absolute chrome-extension:// URL for Chrome icon compatibility
+  // Always use absolute extension URL for icon compatibility
   const iconUrl = chrome.runtime.getURL('icons/icon-128.png');
+  const supportsButtons = Boolean(chrome.notifications.onButtonClicked);
 
-  try {
-    // Attempt with action buttons
-    await chrome.notifications.create(notifId, {
-      type: 'basic',
-      iconUrl,
-      title: options.title,
-      message: options.message,
-      contextMessage: options.contextMessage,
-      priority: 2,
-      buttons: [{ title: 'Abrir no Gmail' }],
-    });
-  } catch {
+  if (supportsButtons) {
     try {
-      // Fallback without buttons (for Linux notification servers that reject action buttons)
       await chrome.notifications.create(notifId, {
         type: 'basic',
         iconUrl,
         title: options.title,
         message: options.message,
+        contextMessage: options.contextMessage,
         priority: 2,
+        buttons: [{ title: 'Abrir no Gmail' }],
       });
-    } catch (err) {
-      console.error('Failed to create notification:', err);
+      return;
+    } catch {
+      // Fallback below (e.g. Linux notification servers that reject action buttons)
     }
+  }
+
+  try {
+    const fullMessage = options.contextMessage
+      ? `${options.message}\n${options.contextMessage}`
+      : options.message;
+    await chrome.notifications.create(notifId, {
+      type: 'basic',
+      iconUrl,
+      title: options.title,
+      message: fullMessage,
+      priority: 2,
+    });
+  } catch (err) {
+    console.error('Failed to create notification:', err);
   }
 }
 
@@ -103,7 +147,7 @@ export async function notifyNewEmails(
     if (newEmails.length <= 2) {
       for (const email of newEmails) {
         const notifId = `email_${email.id}_${Date.now()}`;
-        notificationUrls.set(notifId, email.link);
+        await saveNotificationUrl(notifId, email.link);
 
         await createDesktopNotification(notifId, {
           title: `${email.authorName || 'Novo e-mail'} (${email.accountEmail})`,
@@ -113,7 +157,7 @@ export async function notifyNewEmails(
       }
     } else {
       const notifId = `emails_batch_${Date.now()}`;
-      notificationUrls.set(notifId, newEmails[0].link);
+      await saveNotificationUrl(notifId, newEmails[0].link);
 
       await createDesktopNotification(notifId, {
         title: `${newEmails.length} novos e-mails recebidos`,
@@ -124,15 +168,14 @@ export async function notifyNewEmails(
   }
 }
 
-export function handleNotificationClick(notifId: string): void {
-  const url = notificationUrls.get(notifId);
+export async function handleNotificationClick(notifId: string): Promise<void> {
+  const url = await popNotificationUrl(notifId);
   if (url) {
-    chrome.tabs.create({ url });
-    chrome.notifications.clear(notifId);
-    notificationUrls.delete(notifId);
+    await chrome.tabs.create({ url });
+    await chrome.notifications.clear(notifId);
   }
 }
 
 export function handleNotificationButtonClick(notifId: string, _buttonIndex: number): void {
-  handleNotificationClick(notifId);
+  void handleNotificationClick(notifId);
 }

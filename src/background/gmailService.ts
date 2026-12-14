@@ -97,12 +97,7 @@ export async function getCookieHeader(): Promise<string> {
   try {
     if (!chrome.cookies) return '';
 
-    const [googleCookies, mailCookies] = await Promise.all([
-      chrome.cookies.getAll({ domain: '.google.com' }).catch(() => []),
-      chrome.cookies.getAll({ domain: 'mail.google.com' }).catch(() => []),
-    ]);
-
-    const all = [...googleCookies, ...mailCookies];
+    const all = await chrome.cookies.getAll({ url: 'https://mail.google.com/' }).catch(() => []);
     if (all.length === 0) return '';
 
     const cookieMap = new Map<string, string>();
@@ -128,10 +123,7 @@ async function fetchViaGmailTab(accountIndex: number): Promise<string | null> {
   try {
     if (!chrome.tabs || !chrome.scripting) return null;
 
-    let tabs = await chrome.tabs.query({ url: '*://mail.google.com/*' });
-    if (!tabs || tabs.length === 0) {
-      tabs = await chrome.tabs.query({ url: '*://*.google.com/*' });
-    }
+    const tabs = await chrome.tabs.query({ url: '*://mail.google.com/*' });
     if (!tabs || tabs.length === 0) return null;
 
     for (const tab of tabs) {

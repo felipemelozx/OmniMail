@@ -19,7 +19,7 @@ import {
   handleNotificationButtonClick,
 } from './notifications';
 import { ExtensionMessage, ExtensionDataResponse, IEmail, EmailActionType } from '../common/types';
-import { fetchEmailBody, performEmailAction, diagnoseEmail } from './gmailActions';
+import { fetchEmailBody, performEmailAction } from './gmailActions';
 
 /** Mirror a successful Gmail action into local storage + badge (no full refresh needed). */
 async function applyLocalAction(
@@ -54,43 +54,12 @@ async function applyLocalAction(
   return { emails: nextEmails, accounts };
 }
 
-// Debug helpers for the proof of concept (run from the background console):
-//   await omnimailDebug.body(0)   -> fetch body of the first stored email
-//   await omnimailDebug.read(0)   -> mark the first stored email as read in Gmail
-(globalThis as any).omnimailDebug = {
-  async diagnose(i = 0) {
-    const emails = await getStoredEmails();
-    const report = await diagnoseEmail(emails[i]);
-    console.log(JSON.stringify(report, null, 2));
-    return report;
-  },
-  async body(i = 0) {
-    const emails = await getStoredEmails();
-    return fetchEmailBody(emails[i]);
-  },
-  async read(i = 0) {
-    const emails = await getStoredEmails();
-    await performEmailAction(emails[i], 'read');
-    return applyLocalAction(emails[i].id, 'read');
-  },
-  async unread(i = 0) {
-    const emails = await getStoredEmails();
-    await performEmailAction(emails[i], 'unread');
-    return applyLocalAction(emails[i].id, 'unread');
-  },
-};
-
 const ALARM_NAME = 'GMAIL_CHECK_ALARM';
 let isChecking = false;
 
 async function setupNetRules(): Promise<void> {
   if (!chrome.declarativeNetRequest) return;
   try {
-    const actionType = (chrome.declarativeNetRequest as any).RuleActionType?.MODIFY_HEADERS ?? 'modifyHeaders';
-    const headerRemove = (chrome.declarativeNetRequest as any).HeaderOperation?.REMOVE ?? 'remove';
-    const headerSet = (chrome.declarativeNetRequest as any).HeaderOperation?.SET ?? 'set';
-    const resourceType = (chrome.declarativeNetRequest as any).ResourceType?.XMLHTTPREQUEST ?? 'xmlhttprequest';
-
     await chrome.declarativeNetRequest.updateDynamicRules({
       removeRuleIds: [1001],
       addRules: [
@@ -98,22 +67,22 @@ async function setupNetRules(): Promise<void> {
           id: 1001,
           priority: 1,
           action: {
-            type: actionType as any,
+            type: 'modifyHeaders' as chrome.declarativeNetRequest.RuleActionType,
             requestHeaders: [
               {
                 header: 'Origin',
-                operation: headerRemove as any,
+                operation: 'remove' as chrome.declarativeNetRequest.HeaderOperation,
               },
               {
                 header: 'Referer',
-                operation: headerSet as any,
+                operation: 'set' as chrome.declarativeNetRequest.HeaderOperation,
                 value: 'https://mail.google.com/',
               },
             ],
           },
           condition: {
             urlFilter: '||mail.google.com/mail/*',
-            resourceTypes: [resourceType as any],
+            resourceTypes: ['xmlhttprequest' as chrome.declarativeNetRequest.ResourceType],
           },
         },
       ],
@@ -209,9 +178,9 @@ chrome.alarms.onAlarm.addListener(async (alarm) => {
   }
 });
 
-// Notification click events
+// Notification click events (onButtonClicked is not supported on Firefox)
 chrome.notifications.onClicked.addListener(handleNotificationClick);
-chrome.notifications.onButtonClicked.addListener(handleNotificationButtonClick);
+chrome.notifications.onButtonClicked?.addListener(handleNotificationButtonClick);
 
 // Message listener for popup & options UI
 chrome.runtime.onMessage.addListener(
