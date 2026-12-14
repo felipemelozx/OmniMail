@@ -1,10 +1,13 @@
 import React, { useEffect, useState, useMemo } from 'react';
+import { ShieldAlert } from 'lucide-react';
 import { Header } from './components/Header';
 import { AccountTabs } from './components/AccountTabs';
 import { EmailList } from './components/EmailList';
 import { EmailView } from './components/EmailView';
 import { IAccount, IEmail, ISettings, ExtensionDataResponse, EmailActionType } from '../common/types';
 import { DEFAULT_SETTINGS } from '../common/storage';
+
+const GMAIL_ORIGIN = 'https://mail.google.com/*';
 
 export const App: React.FC = () => {
   const [accounts, setAccounts] = useState<IAccount[]>([]);
@@ -13,6 +16,7 @@ export const App: React.FC = () => {
   const [selectedAccount, setSelectedAccount] = useState<string | 'all'>('all');
   const [isLoading, setIsLoading] = useState<boolean>(true);
   const [viewingEmailId, setViewingEmailId] = useState<string | null>(null);
+  const [hasHostPermission, setHasHostPermission] = useState<boolean>(true);
 
   // Apply dark mode theme
   useEffect(() => {
@@ -31,6 +35,10 @@ export const App: React.FC = () => {
   const loadData = () => {
     setIsLoading(true);
     chrome.runtime.sendMessage({ type: 'GET_DATA' }, (response: ExtensionDataResponse) => {
+      if (chrome.runtime.lastError) {
+        setIsLoading(false);
+        return;
+      }
       if (response) {
         setAccounts(response.accounts || []);
         setEmails(response.emails || []);
@@ -39,6 +47,7 @@ export const App: React.FC = () => {
     });
 
     chrome.runtime.sendMessage({ type: 'GET_SETTINGS' }, (res: ISettings) => {
+      if (chrome.runtime.lastError) return;
       if (res) {
         setSettings(res);
       }
@@ -46,18 +55,41 @@ export const App: React.FC = () => {
   };
 
   useEffect(() => {
+    if (chrome.permissions?.contains) {
+      chrome.permissions
+        .contains({ origins: [GMAIL_ORIGIN] })
+        .then((granted) => setHasHostPermission(granted))
+        .catch(() => setHasHostPermission(true));
+    }
     loadData();
   }, []);
 
   const handleRefresh = () => {
     setIsLoading(true);
     chrome.runtime.sendMessage({ type: 'REFRESH_NOW' }, (response: ExtensionDataResponse) => {
+      if (chrome.runtime.lastError) {
+        setIsLoading(false);
+        return;
+      }
       if (response) {
         setAccounts(response.accounts || []);
         setEmails(response.emails || []);
       }
       setIsLoading(false);
     });
+  };
+
+  const handleRequestHostPermission = async () => {
+    if (!chrome.permissions?.request) return;
+    try {
+      const granted = await chrome.permissions.request({ origins: [GMAIL_ORIGIN] });
+      setHasHostPermission(granted);
+      if (granted) {
+        handleRefresh();
+      }
+    } catch {
+      // ignore
+    }
   };
 
   const handleOpenGmail = () => {
@@ -150,6 +182,23 @@ export const App: React.FC = () => {
             onOpenGmail={handleOpenGmail}
             onOpenSettings={handleOpenSettings}
           />
+
+          {!hasHostPermission && (
+            <div className="px-4 py-2.5 bg-amber-50 dark:bg-amber-950/50 border-b border-amber-200 dark:border-amber-900 flex items-center justify-between gap-2 text-xs text-amber-900 dark:text-amber-200 flex-shrink-0">
+              <div className="flex items-center space-x-2 min-w-0">
+                <ShieldAlert className="w-4 h-4 flex-shrink-0 text-amber-600 dark:text-amber-400" />
+                <span className="leading-snug">
+                  Permissão para <strong>mail.google.com</strong> necessária para verificar e-mails.
+                </span>
+              </div>
+              <button
+                onClick={handleRequestHostPermission}
+                className="px-2.5 py-1 rounded-md bg-amber-600 hover:bg-amber-700 text-white font-medium whitespace-nowrap flex-shrink-0 transition"
+              >
+                Permitir
+              </button>
+            </div>
+          )}
 
           <AccountTabs
             accounts={accounts}

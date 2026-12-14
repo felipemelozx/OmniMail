@@ -23,10 +23,12 @@ export const OptionsApp: React.FC = () => {
   // Load current settings and detected accounts
   useEffect(() => {
     chrome.runtime.sendMessage({ type: 'GET_SETTINGS' }, (res: ISettings) => {
+      if (chrome.runtime.lastError) return;
       if (res) setSettings(res);
     });
 
     chrome.runtime.sendMessage({ type: 'GET_DATA' }, (res: ExtensionDataResponse) => {
+      if (chrome.runtime.lastError) return;
       if (res && res.accounts) setAccounts(res.accounts);
     });
   }, []);
@@ -52,6 +54,7 @@ export const OptionsApp: React.FC = () => {
     chrome.runtime.sendMessage(
       { type: 'UPDATE_SETTINGS', payload: next },
       () => {
+        if (chrome.runtime.lastError) return;
         setSavedSuccess(true);
         setTimeout(() => setSavedSuccess(false), 2000);
       }

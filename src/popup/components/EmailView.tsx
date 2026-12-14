@@ -88,15 +88,17 @@ function buildSrcDoc(body: IEmailBody): string {
 </html>`;
   }
 
-  let html = body.html;
+  // Strip any <script> tags from untrusted email HTML as defense-in-depth alongside CSP + iframe sandbox
+  const html = body.html.replace(/<script\b[^>]*>[\s\S]*?<\/script>/gi, '');
 
   // Enhancements injected into the head:
+  // - strict CSP: blocks all script/object/frame execution while allowing styles, fonts, and remote/inline images
   // - meta referrer="no-referrer": loads all external images/photos without extension referrer restrictions
   // - base target="_blank": ensures links open in new tabs instead of navigating the sandboxed iframe
   // - meta viewport: helps responsive email templates scale properly
-  // - anchor script: enables in-email internal #hash anchor links to scroll smoothly
   const injectedHead = `
   <meta charset="utf-8">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline' https: http:; font-src https: http: data:; img-src https: http: data: blob:;">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <meta name="referrer" content="no-referrer">
   <base target="_blank">
@@ -112,20 +114,6 @@ function buildSrcDoc(body: IEmailBody): string {
       cursor: pointer;
     }
   </style>
-  <script>
-    document.addEventListener('click', function(e) {
-      var el = e.target;
-      while (el && el.tagName !== 'A') el = el.parentElement;
-      if (!el) return;
-      var href = el.getAttribute('href');
-      if (href && href.startsWith('#') && href.length > 1) {
-        e.preventDefault();
-        var targetId = href.slice(1);
-        var targetEl = document.getElementById(targetId) || document.querySelector('[name="' + targetId + '"]');
-        if (targetEl) targetEl.scrollIntoView({ behavior: 'smooth' });
-      }
-    }, true);
-  </script>
 `;
 
   const hasHead = /<head[^>]*>/i.test(html);
@@ -417,7 +405,7 @@ export const EmailView: React.FC<EmailViewProps> = ({
           <>
             <iframe
               title="Conteúdo do email"
-              sandbox="allow-scripts allow-popups allow-popups-to-escape-sandbox allow-forms allow-modals"
+              sandbox="allow-popups allow-popups-to-escape-sandbox"
               srcDoc={srcDoc}
               className="flex-1 min-h-0 w-full border-0 bg-white"
             />
