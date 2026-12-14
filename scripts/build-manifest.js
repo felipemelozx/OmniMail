@@ -18,9 +18,10 @@ if (!fs.existsSync(distDir)) {
 fs.copyFileSync(manifestSource, manifestDest);
 console.log(`Copied ${manifestSource} -> ${manifestDest}`);
 
-// If target is specific, also mirror to dist-${target} for easy loading
+// Clean target directory before copying so stale hashed assets never accumulate
 const targetDir = path.resolve(`dist-${target}`);
-if (fs.existsSync(distDir)) {
-  fs.cpSync(distDir, targetDir, { recursive: true });
-  console.log(`Packaged ready-to-load folder for ${target}: ${targetDir}`);
+if (fs.existsSync(targetDir)) {
+  fs.rmSync(targetDir, { recursive: true, force: true });
 }
+fs.cpSync(distDir, targetDir, { recursive: true });
+console.log(`Packaged ready-to-load folder for ${target}: ${targetDir}`);

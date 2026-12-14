@@ -2,5 +2,11 @@ node_modules
 dist
 dist-chrome
 dist-firefox
+release
+web-ext-artifacts
+*.crx
+*.pem
+*.xpi
+*.zip
 *.log
 .DS_Store

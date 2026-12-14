@@ -5,10 +5,12 @@
   "type": "module",
   "scripts": {
     "dev": "vite",
-    "build:chrome": "tsc && vite build && node scripts/build-manifest.js chrome",
-    "build:firefox": "tsc && vite build && node scripts/build-manifest.js firefox",
+    "build:chrome": "node scripts/build.js chrome",
+    "build:firefox": "node scripts/build.js firefox",
     "build": "npm run build:chrome",
-    "build:all": "npm run build:chrome && npm run build:firefox"
+    "build:all": "npm run build:chrome && npm run build:firefox",
+    "lint:firefox": "web-ext lint --source-dir=dist-firefox",
+    "package:firefox": "npm run build:firefox && npm run lint:firefox && node scripts/package-firefox.js"
   },
   "dependencies": {
     "lucide-react": "^1.16.0",
@@ -27,6 +29,7 @@
     "postcss": "^8.4.49",
     "tailwindcss": "^3.4.17",
     "typescript": "^5.7.3",
-    "vite": "^6.0.7"
+    "vite": "^6.0.7",
+    "web-ext": "^10.10.0"
   }
 }
