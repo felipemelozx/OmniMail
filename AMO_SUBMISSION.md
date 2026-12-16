@@ -42,41 +42,35 @@ Copy and paste the text below into the **Notes to Reviewers** field during AMO s
 
 ```text
 ### Reproducible Build Instructions
-
-Environment tested:
-- OS: Linux (also compatible with macOS and Windows)
+Environment:
+- OS: Linux (compatible with macOS and Windows)
 - Node.js: >= 18.x (built with Node.js 25.6.1 / npm 11.9.0; Vite 6, TypeScript 5.7)
 
-Steps to reproduce the exact build from the submitted source archive:
+Steps from the submitted source archive:
 1. Extract the source archive into a clean directory.
-2. Install exact dependencies:
-   npm ci
-3. Build the Firefox extension:
-   npm run build:firefox
-4. The compiled extension is generated in:
-   dist-firefox/
-   (All files in dist-firefox/ match the submitted extension ZIP.)
-
-Note: `npm run package:firefox` runs `npm run build:firefox`, validates the output with `web-ext lint --source-dir=dist-firefox`, and packages `dist-firefox/` into `release/omnimail-firefox-v<version>.zip`.
+2. Run: npm ci
+3. Run: npm run build:firefox
+4. Output in dist-firefox/ matches the submitted extension ZIP.
+(Note: npm run package:firefox runs build:firefox, web-ext lint --source-dir=dist-firefox, and zips dist-firefox/ into release/omnimail-firefox-v<version>.zip.)
 
 ### Permissions Justification
-- host_permissions (`https://mail.google.com/*`): Core functionality — reads Gmail unread Atom feeds (`/mail/u/{index}/feed/atom/`), fetches message content (`view=om`) when the user opens an email in the popup, and executes user-initiated mailbox actions (read/unread/archive/trash/spam).
-- `alarms`: Schedules periodic background polling for unread messages according to the user's configured interval.
-- `notifications`: Displays desktop alerts when new emails arrive.
-- `storage`: Persists user preferences, unread message cache, and temporary notification URL mappings locally (`storage.local` and `storage.session`).
-- `cookies`: Reads the `GMAIL_AT` session cookie on `https://mail.google.com/` locally to authenticate user-initiated Gmail actions without requiring external OAuth servers.
-- `declarativeNetRequest`: Registers a single dynamic rule (id 1001) scoped strictly to `||mail.google.com/mail/*` (`xmlhttprequest`) to strip `Origin` and set `Referer: https://mail.google.com/` so direct Gmail requests succeed.
-- `tabs` and `scripting`: Opens selected emails in a new tab and provides a same-origin fallback (`chrome.scripting.executeScript`) exclusively on already-open `*://mail.google.com/*` tabs when strict cookie partitioning blocks direct background fetches.
+- host_permissions (https://mail.google.com/*): Reads Gmail unread Atom feeds (/mail/u/{index}/feed/atom/), fetches message content (view=om) when opened in the popup, and executes user-initiated mailbox actions (read/unread/archive/trash/spam).
+- alarms: Schedules periodic background polling for unread messages.
+- notifications: Displays desktop alerts for new emails.
+- storage: Persists user settings, unread cache, and temporary notification URL mappings locally (storage.local / storage.session).
+- cookies: Reads the GMAIL_AT session cookie on https://mail.google.com/ locally to authenticate user-initiated Gmail actions without external OAuth servers.
+- declarativeNetRequest: Registers one dynamic rule (id 1001) scoped strictly to ||mail.google.com/mail/* (xmlhttprequest) to strip Origin and set Referer: https://mail.google.com/.
+- tabs & scripting: Opens selected emails in a new tab and provides a same-origin fallback (chrome.scripting.executeScript) exclusively on already-open *://mail.google.com/* tabs when strict cookie partitioning blocks background fetches.
 
-### Security & Data Privacy
-- No data is collected or sent to any developer or third-party server (`data_collection_permissions.required: ["none"]`).
-- HTML email bodies are rendered in a strictly sandboxed `<iframe sandbox="allow-popups allow-popups-to-escape-sandbox">` with `<script>` tags stripped and a restrictive `<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline' https: http:; font-src https: http: data:; img-src https: http: data: blob:;">`.
-- No remote code is loaded or executed. All audio notification chimes are synthesized locally as PCM WAV data URIs.
+### Security & Privacy
+- Zero data collection or external servers (data_collection_permissions.required: ["none"]).
+- HTML email bodies render inside a sandboxed <iframe sandbox="allow-popups allow-popups-to-escape-sandbox"> with <script> tags stripped and a restrictive CSP meta tag (default-src 'none').
+- No remote code is loaded or executed. Audio chimes are synthesized locally as PCM WAV data URIs.
 
 ### Testing Notes
 1. Sign in to one or more Gmail accounts at https://mail.google.com/.
-2. Click the OmniMail toolbar icon to view unread messages across accounts, switch account tabs, read an email inline, or perform quick actions (mark read, archive, trash, spam).
-3. Open Options to configure check frequency, notification style (sound-only, banner + sound, banner-only, disabled), visual theme, and ignored accounts.
+2. Click the OmniMail toolbar icon to view unread emails across accounts, switch tabs, read inline, or run quick actions.
+3. Open Options to configure check interval, notifications, theme, and ignored accounts.
 ```
 
 ---
@@ -132,3 +126,36 @@ Note: `npm run package:firefox` runs `npm run build:firefox`, validates the outp
   Privacy First:
   OmniMail operates 100% locally in your browser. No emails, credentials, cookies, or personal data are collected or sent to any external server.
   ```
+
+---
+
+## 5. Automated Publishing via GitHub Actions
+
+The repository includes two workflows under `.github/workflows/`:
+
+- **`ci.yml`**: Runs on pushes and pull requests to `main` to verify version alignment, build Chrome & Firefox bundles, run `web-ext lint`, and validate AMO metadata generation.
+- **`publish-firefox-amo.yml`**: Publishes new **listed** versions to Mozilla Add-ons (AMO), uploads the clean source archive (`--upload-source-code`), attaches reviewer/release notes (`--amo-metadata`), saves workflow artifacts, and creates/updates the GitHub Release.
+
+### One-Time Setup (GitHub Secrets)
+
+1. Generate API credentials at [AMO Developer Hub — Manage API Keys](https://addons.mozilla.org/developers/addon/api/key/).
+2. In your GitHub repository, open **Settings → Secrets and variables → Actions** and add:
+   - `AMO_JWT_ISSUER`: JWT issuer (API Key) from AMO
+   - `AMO_JWT_SECRET`: JWT secret (API Secret) from AMO
+
+### Publishing a New Release
+
+1. Update the `"version"` field in `package.json`, `manifest.firefox.json`, and `manifest.chrome.json` (e.g., `1.0.1`).
+2. Commit and push to `main`.
+3. Create and push the matching SemVer tag:
+   ```bash
+   git tag v1.0.1
+   git push origin v1.0.1
+   ```
+4. The workflow validates that the tag matches `package.json` and `manifest.firefox.json`, builds and lints the package, uploads both the extension and source archive to AMO with `--approval-timeout=0`, and attaches both ZIPs to the GitHub Release.
+
+### Manual Run & Dry Run
+
+You can also trigger **Publish Firefox Extension (AMO)** manually from the **Actions** tab (`workflow_dispatch`):
+- Enable **`dry_run`** to test build, lint, packaging, and `amo-metadata.json` generation without uploading to AMO or creating a GitHub Release.
+- Optionally pass **`release_notes`** to override the automatically generated git commit changelog (published to both `en-US` and `pt-BR`).
