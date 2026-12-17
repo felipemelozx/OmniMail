@@ -1,6 +1,6 @@
 {
   "name": "omnimail",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "description": "OmniMail - Multi-Account Gmail Checker & Notifier for Chrome, Firefox and Zen Browser",
   "type": "module",
   "scripts": {
