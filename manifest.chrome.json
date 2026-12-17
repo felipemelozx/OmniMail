@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "OmniMail - Multi-Account & Notifier",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "description": "Veja e-mails não lidos de todas as suas contas do Gmail logadas no navegador com notificações instantâneas.",
   "permissions": [
     "alarms",
