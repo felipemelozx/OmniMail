@@ -34,6 +34,13 @@ export interface ISettings {
 
 export type EmailActionType = 'read' | 'unread' | 'archive' | 'trash' | 'spam';
 
+/** A Gmail action that was applied locally but still needs to be synced to Gmail. */
+export interface IPendingAction {
+  email: IEmail;
+  action: EmailActionType;
+  attempts: number;
+}
+
 export interface IEmailAttachment {
   name: string;
   mimeType: string;
@@ -59,9 +66,8 @@ export type ExtensionMessage =
   | { type: 'REFRESH_NOW' }
   | { type: 'GET_SETTINGS' }
   | { type: 'UPDATE_SETTINGS'; payload: Partial<ISettings> }
-  | { type: 'MARK_AS_READ_LOCAL'; payload: { emailId: string } }
-  | { type: 'GET_EMAIL_BODY'; payload: { emailId: string } }
-  | { type: 'EMAIL_ACTION'; payload: { emailId: string; action: EmailActionType } }
+  | { type: 'GET_EMAIL_BODY'; payload: { emailId: string; email?: IEmail } }
+  | { type: 'EMAIL_ACTION'; payload: { emailId: string; action: EmailActionType; email?: IEmail } }
   | { type: 'PLAY_TEST_SOUND' };
 
 export interface ExtensionDataResponse {

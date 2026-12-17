@@ -1,13 +1,14 @@
-import React, { useEffect, useState, useMemo } from 'react';
+import React, { useEffect, useRef, useState, useMemo } from 'react';
 import { ShieldAlert } from 'lucide-react';
 import { Header } from './components/Header';
 import { AccountTabs } from './components/AccountTabs';
 import { EmailList } from './components/EmailList';
 import { EmailView } from './components/EmailView';
 import { IAccount, IEmail, ISettings, ExtensionDataResponse, EmailActionType } from '../common/types';
-import { DEFAULT_SETTINGS } from '../common/storage';
+import { DEFAULT_SETTINGS, STORAGE_KEYS } from '../common/storage';
 
 const GMAIL_ORIGIN = 'https://mail.google.com/*';
+const STALE_AFTER_MS = 15 * 1000;
 
 export const App: React.FC = () => {
   const [accounts, setAccounts] = useState<IAccount[]>([]);
@@ -32,6 +33,32 @@ export const App: React.FC = () => {
     }
   }, [settings.theme]);
 
+  // Emails read during this popup session: kept (dimmed) in the list until the user refreshes
+  const sessionReadRef = useRef<Map<string, IEmail>>(new Map());
+
+  /** Merge persisted unread emails with emails read during this session. */
+  const mergeWithSessionRead = (stored: IEmail[]): IEmail[] => {
+    const storedIds = new Set(stored.map((e) => e.id));
+    const kept = Array.from(sessionReadRef.current.values()).filter((e) => !storedIds.has(e.id));
+    return [...stored, ...kept].sort(
+      (a, b) => new Date(b.issued).getTime() - new Date(a.issued).getTime()
+    );
+  };
+
+  const applyData = (data: { accounts?: IAccount[]; emails?: IEmail[] }, resetSession = false) => {
+    if (resetSession) sessionReadRef.current.clear();
+    if (data.accounts) setAccounts(data.accounts);
+    if (data.emails) setEmails(mergeWithSessionRead(data.emails));
+  };
+
+  const silentRefreshIfStale = (lastUpdated: number) => {
+    if (Date.now() - (lastUpdated || 0) < STALE_AFTER_MS) return;
+    chrome.runtime.sendMessage({ type: 'REFRESH_NOW' }, (response: ExtensionDataResponse) => {
+      if (chrome.runtime.lastError || !response) return;
+      applyData(response);
+    });
+  };
+
   const loadData = () => {
     setIsLoading(true);
     chrome.runtime.sendMessage({ type: 'GET_DATA' }, (response: ExtensionDataResponse) => {
@@ -40,8 +67,8 @@ export const App: React.FC = () => {
         return;
       }
       if (response) {
-        setAccounts(response.accounts || []);
-        setEmails(response.emails || []);
+        applyData(response);
+        silentRefreshIfStale(response.lastUpdated);
       }
       setIsLoading(false);
     });
@@ -62,6 +89,21 @@ export const App: React.FC = () => {
         .catch(() => setHasHostPermission(true));
     }
     loadData();
+
+    // Live updates when the background script changes stored data
+    const onChanged = (changes: { [key: string]: chrome.storage.StorageChange }, area: string) => {
+      if (area !== 'local') return;
+      const next: { accounts?: IAccount[]; emails?: IEmail[] } = {};
+      if (changes[STORAGE_KEYS.ACCOUNTS]) next.accounts = (changes[STORAGE_KEYS.ACCOUNTS].newValue as IAccount[]) || [];
+      if (changes[STORAGE_KEYS.EMAILS]) next.emails = (changes[STORAGE_KEYS.EMAILS].newValue as IEmail[]) || [];
+      if (next.accounts || next.emails) applyData(next);
+      if (changes[STORAGE_KEYS.SETTINGS]) {
+        setSettings({ ...DEFAULT_SETTINGS, ...(changes[STORAGE_KEYS.SETTINGS].newValue || {}) });
+      }
+    };
+    chrome.storage.onChanged.addListener(onChanged);
+    return () => chrome.storage.onChanged.removeListener(onChanged);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
   const handleRefresh = () => {
@@ -72,8 +114,7 @@ export const App: React.FC = () => {
         return;
       }
       if (response) {
-        setAccounts(response.accounts || []);
-        setEmails(response.emails || []);
+        applyData(response, true);
       }
       setIsLoading(false);
     });
@@ -142,8 +183,24 @@ export const App: React.FC = () => {
     action: EmailActionType,
     data: { emails: IEmail[]; accounts: IAccount[] }
   ) => {
-    if (data.emails) setEmails(data.emails);
     if (data.accounts) setAccounts(data.accounts);
+
+    if (action === 'read' || action === 'unread') {
+      // Keep the email in this session's list (dimmed when read); refresh/reopen drops it
+      const current = emails.find((e) => e.id === viewingEmailId);
+      if (current) {
+        if (action === 'read') sessionReadRef.current.set(current.id, { ...current, isRead: true });
+        else sessionReadRef.current.delete(current.id);
+        const updated = { ...current, isRead: action === 'read' };
+        setEmails((prev) => {
+          const exists = prev.some((e) => e.id === updated.id);
+          return exists ? prev.map((e) => (e.id === updated.id ? updated : e)) : [updated, ...prev];
+        });
+      }
+    } else {
+      if (viewingEmailId) sessionReadRef.current.delete(viewingEmailId);
+      setEmails((prev) => prev.filter((e) => e.id !== viewingEmailId));
+    }
 
     // If archived, trashed, or marked as spam, navigate to next or previous email, or close view
     if (action === 'archive' || action === 'trash' || action === 'spam') {
