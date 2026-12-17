@@ -22,6 +22,40 @@ interface IRequestResult {
 
 const SESSION_TTL_MS = 10 * 60 * 1000;
 const sessionCache = new Map<number, IGmailSession>();
+const inflightSessions = new Map<string, Promise<IGmailSession>>();
+const SESSION_STORAGE_KEY = 'gmail_checker_sessions';
+
+/** chrome.storage.session survives service-worker suspension (not available everywhere → memory fallback). */
+async function loadPersistedSession(accountIndex: number): Promise<IGmailSession | null> {
+  try {
+    if (!chrome.storage?.session) return null;
+    const res = await chrome.storage.session.get(SESSION_STORAGE_KEY);
+    const all = (res[SESSION_STORAGE_KEY] as Record<string, IGmailSession>) || {};
+    return all[accountIndex] || null;
+  } catch {
+    return null;
+  }
+}
+
+async function persistSession(accountIndex: number, session: IGmailSession): Promise<void> {
+  try {
+    if (!chrome.storage?.session) return;
+    const res = await chrome.storage.session.get(SESSION_STORAGE_KEY);
+    const all = (res[SESSION_STORAGE_KEY] as Record<string, IGmailSession>) || {};
+    all[accountIndex] = session;
+    await chrome.storage.session.set({ [SESSION_STORAGE_KEY]: all });
+  } catch {
+    // ignore: memory cache still works
+  }
+}
+
+/** A response that is a Google sign-in page rather than a real Gmail answer. */
+function looksLikeLoginPage(text: string): boolean {
+  return /accounts\.google\.com\/(?:ServiceLogin|v3\/signin)/i.test(text.slice(0, 5000));
+}
+
+/** Strict validity for action POSTs: 2xx, not 405, and not a sign-in page. */
+const isActionOk = (r: IRequestResult) => r.ok && r.status !== 405 && !looksLikeLoginPage(r.text);
 
 const ACTION_CODES: Record<EmailActionType, string> = {
   read: 'rd',
@@ -151,10 +185,13 @@ function extractAtFromHtml(html: string): string {
   return '';
 }
 
-async function getAtFromGmailTab(_accountIndex: number): Promise<string> {
+async function getAtFromGmailTab(accountIndex: number): Promise<string> {
   try {
     if (!chrome.tabs || !chrome.scripting) return '';
-    const tabs = await chrome.tabs.query({ url: '*://mail.google.com/*' });
+    const allTabs = await chrome.tabs.query({ url: '*://mail.google.com/*' });
+    // Prefer tabs of the requested account; fall back to the rest only if none match
+    const scoped = allTabs.filter((t) => (t.url || '').includes(`/mail/u/${accountIndex}/`));
+    const tabs = scoped.length > 0 ? scoped : accountIndex === 0 ? allTabs : [];
     for (const tab of tabs) {
       if (!tab.id) continue;
       try {
@@ -205,9 +242,28 @@ async function getAtCookie(accountIndex: number): Promise<string> {
 }
 
 export async function getGmailSession(accountIndex: number, forceRefresh = false): Promise<IGmailSession> {
-  const cached = sessionCache.get(accountIndex);
-  if (!forceRefresh && cached && Date.now() - cached.fetchedAt < SESSION_TTL_MS) return cached;
+  if (!forceRefresh) {
+    let cached = sessionCache.get(accountIndex);
+    if (!cached) {
+      const persisted = await loadPersistedSession(accountIndex);
+      if (persisted) {
+        cached = persisted;
+        sessionCache.set(accountIndex, persisted);
+      }
+    }
+    if (cached && Date.now() - cached.fetchedAt < SESSION_TTL_MS) return cached;
+  }
 
+  // Deduplicate concurrent loads (e.g. body fetch + mark-as-read in parallel)
+  const key = `${accountIndex}:${forceRefresh}`;
+  const pending = inflightSessions.get(key);
+  if (pending) return pending;
+  const promise = loadGmailSession(accountIndex).finally(() => inflightSessions.delete(key));
+  inflightSessions.set(key, promise);
+  return promise;
+}
+
+async function loadGmailSession(accountIndex: number): Promise<IGmailSession> {
   const res = await gmailRequest(
     `https://mail.google.com/mail/u/${accountIndex}/`,
     { method: 'GET' },
@@ -226,6 +282,7 @@ export async function getGmailSession(accountIndex: number, forceRefresh = false
 
   const session: IGmailSession = { ik, at, fetchedAt: Date.now() };
   sessionCache.set(accountIndex, session);
+  await persistSession(accountIndex, session);
   return session;
 }
 
@@ -315,9 +372,9 @@ export async function performEmailAction(email: IEmail, action: EmailActionType)
         headers,
         body: postBody,
       },
-      (r) => r.ok && r.status !== 405
+      isActionOk
     );
-    if (res1.ok && res1.status !== 405) return res1;
+    if (isActionOk(res1)) return res1;
 
     // 2. Secondary fallback: view=up with params in URL and body
     const secondaryUrl = `https://mail.google.com/mail/u/${idx}/?ui=2&ik=${ik}&view=up&at=${encodeURIComponent(at)}&act=${encodeURIComponent(actionCode)}&t=${encodeURIComponent(ids.hex)}`;
@@ -328,9 +385,9 @@ export async function performEmailAction(email: IEmail, action: EmailActionType)
         headers,
         body: postBody,
       },
-      (r) => r.ok && r.status !== 405
+      isActionOk
     );
-    if (res2.ok && res2.status !== 405) return res2;
+    if (isActionOk(res2)) return res2;
 
     // 3. Tertiary fallback: basic HTML interface (/h/)
     const tertiaryUrl = `https://mail.google.com/mail/u/${idx}/h/?act=${encodeURIComponent(actionCode)}&t=${encodeURIComponent(ids.hex)}&at=${encodeURIComponent(at)}`;
@@ -341,9 +398,9 @@ export async function performEmailAction(email: IEmail, action: EmailActionType)
         headers,
         body: postBody,
       },
-      (r) => r.ok && r.status !== 405
+      isActionOk
     );
-    if (res3.ok && res3.status !== 405) return res3;
+    if (isActionOk(res3)) return res3;
 
     return res1.status === 405 ? (res2.status === 405 ? res3 : res2) : res1;
   };

@@ -173,35 +173,27 @@ export const EmailView: React.FC<EmailViewProps> = ({
 
   const runAction = useCallback(
     async (action: EmailActionType, silent = false) => {
-      setBusyAction(action);
+      // Automatic (silent) actions run in the background without locking the toolbar
+      if (!silent) setBusyAction(action);
       setActionError(null);
       setConfirming(null);
       try {
         const res = await sendMessage<ActionResponse>({
           type: 'EMAIL_ACTION',
-          payload: { emailId: email.id, action },
+          payload: { emailId: email.id, action, email },
         });
         onActionDone(action, { emails: res.emails, accounts: res.accounts });
       } catch (err: any) {
         if (!silent) {
           setActionError(err?.message || 'Falha ao executar a ação no Gmail.');
         } else {
-          console.warn('Background Gmail sync warning:', err);
-          // Fallback: apply local read state so badge and UI remain consistent
-          try {
-            await sendMessage({
-              type: 'MARK_AS_READ_LOCAL',
-              payload: { emailId: email.id },
-            });
-          } catch {
-            // ignore
-          }
+          console.warn('Background mark-as-read warning:', err);
         }
       } finally {
-        setBusyAction(null);
+        if (!silent) setBusyAction(null);
       }
     },
-    [email.id, onActionDone]
+    [email, onActionDone]
   );
 
   // Load body whenever the email changes (or retry is requested)
@@ -213,15 +205,17 @@ export const EmailView: React.FC<EmailViewProps> = ({
     setActionError(null);
     setConfirming(null);
 
-    sendMessage<IEmailBody>({ type: 'GET_EMAIL_BODY', payload: { emailId: email.id } })
+    // Mark as read right away, in parallel with the body download. The background
+    // script owns the sync, so leaving the view / closing the popup cannot cancel it.
+    if (!email.isRead && markedReadFor.current !== email.id) {
+      markedReadFor.current = email.id;
+      runAction('read', true);
+    }
+
+    sendMessage<IEmailBody>({ type: 'GET_EMAIL_BODY', payload: { emailId: email.id, email } })
       .then((res) => {
         if (cancelled) return;
         setBody(res);
-        // Mark as read in Gmail once the body loaded successfully
-        if (!email.isRead && markedReadFor.current !== email.id) {
-          markedReadFor.current = email.id;
-          runAction('read', true);
-        }
       })
       .catch((err: any) => {
         if (!cancelled) setLoadError(err?.message || 'Não foi possível carregar o email.');

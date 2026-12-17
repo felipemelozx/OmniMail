@@ -9,6 +9,11 @@ import {
   saveSeenEmailIds,
   saveLastCheckTime,
   getLastCheckTime,
+  getReadTombstones,
+  saveReadTombstones,
+  getPendingActions,
+  savePendingActions,
+  READ_TOMBSTONE_TTL_MS,
 } from '../common/storage';
 import { checkAllAccounts } from './gmailService';
 import { updateBadge } from './badge';
@@ -18,40 +23,112 @@ import {
   handleNotificationClick,
   handleNotificationButtonClick,
 } from './notifications';
-import { ExtensionMessage, ExtensionDataResponse, IEmail, EmailActionType } from '../common/types';
+import { ExtensionMessage, ExtensionDataResponse, IEmail, IAccount, EmailActionType } from '../common/types';
 import { fetchEmailBody, performEmailAction } from './gmailActions';
 
-/** Mirror a successful Gmail action into local storage + badge (no full refresh needed). */
-async function applyLocalAction(
-  emailId: string,
-  action: EmailActionType
-): Promise<{ emails: IEmail[]; accounts: Awaited<ReturnType<typeof getStoredAccounts>> }> {
-  const [emails, accounts, settings] = await Promise.all([getStoredEmails(), getStoredAccounts(), getSettings()]);
-  const target = emails.find((e) => e.id === emailId);
-  if (!target) return { emails, accounts };
+/** Serializes read-modify-write cycles on shared storage (service worker is single-threaded but async). */
+let storageLock: Promise<unknown> = Promise.resolve();
+function withLock<T>(fn: () => Promise<T>): Promise<T> {
+  const run = storageLock.then(fn, fn);
+  storageLock = run.catch(() => undefined);
+  return run;
+}
 
-  const account = accounts.find((a) => a.email === target.accountEmail);
-  const wasUnread = !target.isRead;
-  let nextEmails = emails;
-
-  if (action === 'read') {
-    target.isRead = true;
-    if (account && wasUnread) account.unreadCount = Math.max(0, account.unreadCount - 1);
-  } else if (action === 'unread') {
-    target.isRead = false;
-    if (account && !wasUnread) account.unreadCount += 1;
-  } else {
-    nextEmails = emails.filter((e) => e.id !== emailId);
-    if (account && wasUnread) account.unreadCount = Math.max(0, account.unreadCount - 1);
-  }
-
-  await Promise.all([saveStoredEmails(nextEmails), saveStoredAccounts(accounts)]);
-  const totalUnread = accounts
+async function totalUnreadFor(accounts: IAccount[]): Promise<number> {
+  const settings = await getSettings();
+  return accounts
     .filter((a) => !settings.ignoredAccounts.includes(a.email))
     .reduce((sum, a) => sum + (a.unreadCount || 0), 0);
-  await updateBadge(totalUnread);
+}
 
-  return { emails: nextEmails, accounts };
+/** Apply an action to local storage + badge immediately (optimistic, before Gmail confirms). */
+function applyLocalAction(
+  target: IEmail,
+  action: EmailActionType
+): Promise<{ emails: IEmail[]; accounts: IAccount[] }> {
+  return withLock(async () => {
+    const [stored, accounts, tombstones] = await Promise.all([
+      getStoredEmails(),
+      getStoredAccounts(),
+      getReadTombstones(),
+    ]);
+    const account = accounts.find((a) => a.email === target.accountEmail);
+    const existing = stored.find((e) => e.id === target.id);
+    let emails = stored;
+
+    if (action === 'unread') {
+      delete tombstones[target.id];
+      if (!existing) {
+        emails = [{ ...target, isRead: false }, ...stored].sort(
+          (a, b) => new Date(b.issued).getTime() - new Date(a.issued).getTime()
+        );
+        if (account) account.unreadCount += 1;
+      } else if (existing.isRead) {
+        existing.isRead = false;
+        if (account) account.unreadCount += 1;
+      }
+    } else {
+      // read / archive / trash / spam all remove the email from the persisted unread list
+      if (existing) {
+        emails = stored.filter((e) => e.id !== target.id);
+        if (account) account.unreadCount = Math.max(0, account.unreadCount - 1);
+      }
+      if (action === 'read') tombstones[target.id] = Date.now() + READ_TOMBSTONE_TTL_MS;
+    }
+
+    await Promise.all([saveStoredEmails(emails), saveStoredAccounts(accounts), saveReadTombstones(tombstones)]);
+    await updateBadge(await totalUnreadFor(accounts));
+    return { emails, accounts };
+  });
+}
+
+const MAX_ACTION_ATTEMPTS = 5;
+let isFlushing = false;
+
+function enqueuePending(email: IEmail, action: EmailActionType): Promise<void> {
+  return withLock(async () => {
+    const list = (await getPendingActions()).filter((p) => p.email.id !== email.id);
+    list.push({ email, action, attempts: 0 });
+    await savePendingActions(list);
+  });
+}
+
+function dropPending(emailId: string): Promise<void> {
+  return withLock(async () => {
+    const list = await getPendingActions();
+    await savePendingActions(list.filter((p) => p.email.id !== emailId));
+  });
+}
+
+/** Push queued Gmail actions; failures stay queued and are retried (alarm / startup / next check). */
+async function flushPendingActions(): Promise<void> {
+  if (isFlushing) return;
+  isFlushing = true;
+  try {
+    const snapshot = await getPendingActions();
+    for (const item of snapshot) {
+      let ok = false;
+      try {
+        await performEmailAction(item.email, item.action);
+        ok = true;
+      } catch (err) {
+        console.warn('Pending Gmail action failed, will retry:', err);
+      }
+      await withLock(async () => {
+        const list = await getPendingActions();
+        const idx = list.findIndex((p) => p.email.id === item.email.id && p.action === item.action);
+        if (idx === -1) return;
+        if (ok) list.splice(idx, 1);
+        else {
+          list[idx].attempts += 1;
+          if (list[idx].attempts >= MAX_ACTION_ATTEMPTS) list.splice(idx, 1);
+        }
+        await savePendingActions(list);
+      });
+    }
+  } finally {
+    isFlushing = false;
+  }
 }
 
 const ALARM_NAME = 'GMAIL_CHECK_ALARM';
@@ -115,8 +192,20 @@ export async function performCheck(): Promise<{
 
   isChecking = true;
   try {
+    await flushPendingActions();
     const settings = await getSettings();
-    const { accounts, emails } = await checkAllAccounts(settings);
+    const checked = await checkAllAccounts(settings);
+    const accounts = checked.accounts;
+
+    // Hide emails recently marked as read (Gmail/Atom may lag behind our action)
+    const tombstones = await getReadTombstones();
+    const emails = checked.emails.filter((e) => !tombstones[e.id]);
+    const hidden = checked.emails.filter((e) => tombstones[e.id]);
+    for (const h of hidden) {
+      const acc = accounts.find((a) => a.email === h.accountEmail);
+      if (acc) acc.unreadCount = Math.max(0, acc.unreadCount - 1);
+    }
+    await saveReadTombstones(tombstones);
 
     // Compute total unread count for badge
     const totalUnread = accounts.reduce((acc, curr) => {
@@ -141,12 +230,25 @@ export async function performCheck(): Promise<{
     const updatedSeenIds = Array.from(new Set([...seenIds, ...currentIds]));
     await saveSeenEmailIds(updatedSeenIds);
 
-    // Save state
-    await saveStoredAccounts(accounts);
-    await saveStoredEmails(emails);
-    await saveLastCheckTime(Date.now());
+    // Save state (re-filter against tombstones created while the check was running)
+    await withLock(async () => {
+      const fresh = await getReadTombstones();
+      const finalEmails = emails.filter((e) => !fresh[e.id]);
+      const removed = emails.length - finalEmails.length;
+      if (removed > 0) {
+        for (const e of emails.filter((x) => fresh[x.id])) {
+          const acc = accounts.find((a) => a.email === e.accountEmail);
+          if (acc) acc.unreadCount = Math.max(0, acc.unreadCount - 1);
+        }
+        await updateBadge(await totalUnreadFor(accounts));
+      }
+      await saveStoredAccounts(accounts);
+      await saveStoredEmails(finalEmails);
+      await saveLastCheckTime(Date.now());
+    });
 
-    return { accounts, emails };
+    const [finalAccounts, finalEmails] = await Promise.all([getStoredAccounts(), getStoredEmails()]);
+    return { accounts: finalAccounts, emails: finalEmails };
   } catch (err) {
     console.error('Error during Gmail check:', err);
     const [accs, ems] = await Promise.all([getStoredAccounts(), getStoredEmails()]);
@@ -174,6 +276,7 @@ chrome.runtime.onStartup.addListener(async () => {
 // Periodic alarm handler
 chrome.alarms.onAlarm.addListener(async (alarm) => {
   if (alarm.name === ALARM_NAME) {
+    await flushPendingActions();
     await performCheck();
   }
 });
@@ -241,20 +344,9 @@ chrome.runtime.onMessage.addListener(
           return;
         }
 
-        if (message.type === 'MARK_AS_READ_LOCAL') {
-          const emails = await getStoredEmails();
-          const target = emails.find((e) => e.id === message.payload.emailId);
-          if (target) {
-            target.isRead = true;
-            await saveStoredEmails(emails);
-          }
-          sendResponse({ success: true });
-          return;
-        }
-
         if (message.type === 'GET_EMAIL_BODY') {
           const emails = await getStoredEmails();
-          const target = emails.find((e) => e.id === message.payload.emailId);
+          const target = emails.find((e) => e.id === message.payload.emailId) || message.payload.email;
           if (!target) throw new Error('Email não encontrado.');
           const body = await fetchEmailBody(target);
           sendResponse(body);
@@ -262,11 +354,24 @@ chrome.runtime.onMessage.addListener(
         }
 
         if (message.type === 'EMAIL_ACTION') {
+          const { emailId, action } = message.payload;
           const emails = await getStoredEmails();
-          const target = emails.find((e) => e.id === message.payload.emailId);
+          const target = emails.find((e) => e.id === emailId) || message.payload.email;
           if (!target) throw new Error('Email não encontrado.');
-          await performEmailAction(target, message.payload.action);
-          const updated = await applyLocalAction(target.id, message.payload.action);
+
+          if (action === 'read') {
+            // Optimistic + durable: apply locally, queue for Gmail, answer right away.
+            const updated = await applyLocalAction(target, 'read');
+            await enqueuePending(target, 'read');
+            sendResponse({ success: true, ...updated });
+            await flushPendingActions();
+            return;
+          }
+
+          // Other actions: a queued read for the same email is superseded
+          await dropPending(emailId);
+          await performEmailAction(target, action);
+          const updated = await applyLocalAction(target, action);
           sendResponse({ success: true, ...updated });
           return;
         }
